@@ -1,0 +1,10 @@
+Sl-Envy Native 0.8.3 for Windows x64
+
+Extract the full ZIP and launch Sl-Envy.exe. To update 0.8.0 through
+0.8.2, close Sl-Envy and extract the update ZIP over your installation.
+Keep FFmpeg and the speech folder beside it.
+
+Click a static caption on the paused preview to edit text and its look.
+Apply saves both in one undo step. Cancel and Escape discard the draft.
+
+See CONTINUE_FROM_HERE.md and MIGRATION_PROGRESS.md for parity status.

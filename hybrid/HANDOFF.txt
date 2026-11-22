@@ -1,0 +1,20 @@
+Sl-Envy Hybrid 2.1.3, Windows x64
+
+Where work ended
+This build uses the supplied 2.1.1 Python editor and its HTML, CSS and JavaScript interface. The Windows launcher and the audio library are compiled from Rust. The library computes waveform peaks and audio power for the original editor. Python still manages project files, the timeline and export orchestration. FFmpeg handles encoding and decoding.
+
+In Medal, hovering a card plays a six-second silent preview, including for HEVC recordings. A click or drag adds the full original. The library keeps cards mounted while clip durations update. Thumbnail backgrounds stay visible until the hover video starts. The app includes Python, FFmpeg, NumPy and PyAV. Windows media helpers and the launcher use windowless execution.
+
+When a browser cannot decode a timeline source, the editor now waits for the FFmpeg editing copy, keeps the original dimensions and duration, and uses the original media for export. The first import can take time while this copy is prepared. Saved projects use the same fallback when opened.
+
+Verification
+In Chromium, the supplied 1920 x 1080 HEVC/AAC recording played on a Medal card, continued during a metadata refresh, and played from the timeline after import. The packaged Sl-Envy.exe started the 2.1.3 server under Wine; Windows Python loaded the Rust DLL, and the bundled Windows FFmpeg reported H.264 and subtitle support. The Wine test runtime lacked a C runtime function needed by NumPy. The playback tests ran against the Linux server. Physical Windows playback and audible sync remain unverified.
+
+Opening the build
+Use Extract All on the Windows ZIP. Keep Sl-Envy.exe, app.py, studio_audio.dll and runtime in the same folder. Double-click Sl-Envy.exe. The original GUI opens through WebView2 when available, with the original Edge/Chrome app-window fallback. Original .lyricsproj files can be opened here. The native experimental editor uses a different JSON project format.
+
+Speech
+If using the separate Speech ZIP, extract it into the same parent folder as the editor ZIP so their Sl-Envy-Hybrid folders merge. Speech recognition downloads the selected model on first use. Demucs vocal separation is optional and is not bundled.
+
+Next work
+Test the downloaded package on physical Windows 10/11 with WebView2 and actual audio output. Check hover, click-to-import, seeking and export with the user's full-length source recording. Compare playback frame pacing and audio sync before moving more of the render engine into Rust. Native-editor JSON project conversion and complete parity are still open.

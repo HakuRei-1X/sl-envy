@@ -1,0 +1,26 @@
+[package]
+name = "sl-envy-native"
+version = "0.8.3"
+edition = "2021"
+description = "Sl-Envy native Windows editor foundation, using Rust UI and FFmpeg"
+
+[dependencies]
+tempfile = "3"
+eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+rfd = "=0.15.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rodio = { version = "=0.21.1", default-features = false, features = ["wav", "playback"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+
+# Read original Python Sl-Envy .lyricsproj archives without spawning Python.
+# No default codecs or compression backends are required for stored archives.
+[dependencies.zip]
+version = "2.4"
+default-features = false
+features = ["deflate"]
