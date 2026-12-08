@@ -56,8 +56,10 @@ impl NativeEditor {
         let stage_height = (ui.available_height() - footer_height).max(34.0);
         let (stage, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_height), egui::Sense::hover());
         let p = ui.painter_at(stage);
+        if empty { ui.painter().rect_filled(stage, 0, Color32::BLACK); } else {
         workspace_ui::raised_surface(ui.painter(), stage, 13, BG,
             Color32::from_gray(34), Color32::from_gray(40));
+        }
         let aspect = if duration > 0.0 {
             self.project.export_width.max(1) as f32 / self.project.export_height.max(1) as f32
         } else { 16.0 / 9.0 };
@@ -65,7 +67,7 @@ impl NativeEditor {
         let width = (stage.width() - 4.0).min((stage.height() - 4.0) * aspect).max(1.0) * scale;
         let screen = egui::Rect::from_center_size(stage.center(), egui::vec2(width, width / aspect));
         self.set_preview_panel(ctx, screen);
-        p.rect_filled(if empty { stage.shrink(2.0) } else { screen }, 10, Color32::BLACK);
+        p.rect_filled(if empty { stage } else { screen }, if empty { 0 } else { 4 }, Color32::BLACK);
         if let Some(texture) = &self.frame {
             self.preview_bust.pause();
             p.image(texture.id(), screen, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
@@ -80,7 +82,7 @@ impl NativeEditor {
             let art = stage.shrink(8.0).with_max_y(button_y - 8.0);
             let _ = art;
             self.preview_bust.pause();
-            self.idle_blobs.paint(ui, stage.shrink(2.0));
+            self.idle_blobs.paint(ui, stage);
 
             let button_width = ((stage.width() - 19.0) / 2.0).clamp(94.0, 118.0);
             let row_width = 2.0 * button_width + 7.0;

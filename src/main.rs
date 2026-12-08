@@ -1494,12 +1494,14 @@ impl NativeEditor {
                     .map_or_else(|| "Entire project · Overlays".into(), |image| format!("Image overlay · {}", image.name)),
                 Inspector::VideoFx | Inspector::Export => "Entire project".into(),
             };
-            egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, Color32::from_gray(70))).corner_radius(4)
-                .inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(&scope).small().color(Color32::from_gray(200))).truncate())
-                        .on_hover_text(scope.clone());
-                });
-            ui.separator();
+            // Scope line: what the controls below apply to.
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
+                ui.painter().circle_filled(dot.center(), 3.0, accent());
+                ui.add(egui::Label::new(RichText::new(&scope).size(11.5).color(TEXT_DIM)).truncate())
+                    .on_hover_text(scope.clone());
+            });
+            ui.add_space(2.0);
             let mut changed = false;
             egui::ScrollArea::vertical()
                 .id_salt(("inspector_fields", self.inspector))
@@ -1507,6 +1509,12 @@ impl NativeEditor {
                 .auto_shrink([false, false])
                 .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
                 .show(ui, |ui| {
+            // Inspector body: one justified column so buttons share a width and rhythm.
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+            ui.spacing_mut().interact_size.y = 28.0;
+            ui.spacing_mut().button_padding = egui::vec2(10.0, 5.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.spacing_mut().slider_width = (ui.available_width() - 140.0).max(80.0);
             match self.inspector {
                 Inspector::Lyrics => {
                     if ui.add_enabled(!self.project.lock_lyrics, workspace_ui::action("Import lyrics (.srt)")).clicked() {
@@ -1552,14 +1560,21 @@ impl NativeEditor {
                             let length = clip.duration();
                             changed |= ui.add(crate::workspace_ui::compact_slider(&mut clip.fade_in, 0.0..=length, |s| s.text("Fade in (s)"))).changed();
                             changed |= ui.add(crate::workspace_ui::compact_slider(&mut clip.fade_out, 0.0..=length, |s| s.text("Fade out (s)"))).changed();
-                            ui.label(format!("Timeline length: {:.2}s",clip.duration()));
-                            changed |= ui.add(egui::DragValue::new(&mut clip.source_start)
-                                .speed(0.05).range(0.0..=clip.source_end-0.01)
-                                .prefix("In: ").suffix("s")).changed();
-                            changed |= ui.add(egui::DragValue::new(&mut clip.source_end)
-                                .speed(0.05).range(clip.source_start+0.01..=36000.0)
-                                .prefix("Out: ").suffix("s")).changed();
-                            if crate::workspace_ui::button(ui, "Delete clip").clicked() {
+                            ui.add_space(4.0);
+                            workspace_ui::eyebrow(ui, "SOURCE RANGE");
+                            let (source_end, source_start) = (clip.source_end, clip.source_start);
+                            ui.columns(2, |cols| {
+                                cols[0].label(RichText::new("In").size(11.0).color(TEXT_DIM));
+                                changed |= cols[0].add(egui::DragValue::new(&mut clip.source_start)
+                                    .speed(0.05).range(0.0..=source_end-0.01).suffix(" s")).changed();
+                                cols[1].label(RichText::new("Out").size(11.0).color(TEXT_DIM));
+                                changed |= cols[1].add(egui::DragValue::new(&mut clip.source_end)
+                                    .speed(0.05).range(source_start+0.01..=36000.0).suffix(" s")).changed();
+                            });
+                            ui.label(RichText::new(format!("Length on timeline  {:.2} s", clip.duration())).size(11.0).color(TEXT_DIM));
+                            ui.add_space(6.0);
+                            if ui.add(egui::Button::new(RichText::new("Delete clip").color(Color32::from_rgb(240, 120, 110)))
+                                .fill(Color32::from_rgb(52, 30, 32)).stroke((1.0, Color32::from_rgb(92, 46, 48)))).clicked() {
                                 self.project.clips.remove(i);
                                 self.selected_clip = None;
                                 changed = true;
@@ -1848,6 +1863,7 @@ impl NativeEditor {
                         .small().color(TEXT));
                 }
             }
+            });
             });
             if changed { self.queue_preview_refresh(ctx); }
         });
