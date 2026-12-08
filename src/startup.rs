@@ -1,19 +1,18 @@
-use eframe::egui::{self, Color32};
+use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
 use std::time::{Duration, Instant};
 
-// Startup sequence (seconds):
-//   0.00-1.10  a single electric-blue dot pulses on near-black
-//   1.10-1.85  the dot stretches into a waving ribbon
-//   1.85-2.70  the ribbon folds into the letters of "sl-envy", left to right
-//   2.70-3.00  the hyphen snaps into place last
-//   3.00-3.45  the blue wordmark holds
-//   3.45-4.05  its glow fades and the editor comes into view
-const PULSE_END: f32 = 1.10;
-const RIBBON_END: f32 = 1.85;
-const LETTERS_END: f32 = 2.70;
-const HYPHEN_END: f32 = 3.00;
-const HOLD_END: f32 = 3.45;
-const DURATION: f32 = 4.05;
+// Startup sequence (seconds), blob-only, no wordmark:
+//   0.00-0.45  a single electric-blue dot pops in on near-black
+//   0.45-2.35  gooey lobes stretch out of the dot in an X, twist, and are pulled
+//              back in (twice), like liquid being kneaded
+//   2.35-2.90  the dot swells and floods the screen blue; a grid of dark
+//              polka dots blooms across the flood
+//   2.90-3.70  the blue sheet breaks into a halftone grid of dots that shrink
+//              away, revealing the editor underneath
+const POP_END: f32 = 0.45;
+const GOO_END: f32 = 2.35;
+const FLOOD_END: f32 = 2.90;
+const DURATION: f32 = 3.70;
 
 const NIGHT: Color32 = Color32::from_rgb(5, 7, 13);
 const BLUE: Color32 = Color32::from_rgb(54, 124, 255);
@@ -36,25 +35,19 @@ fn ease(value: f32) -> f32 {
     value * value * (3.0 - 2.0 * value)
 }
 
+fn ease_in(value: f32) -> f32 { value.clamp(0.0, 1.0).powi(3) }
+
 fn phase(t: f32, start: f32, end: f32) -> f32 { ((t - start) / (end - start)).clamp(0.0, 1.0) }
 
-/// Ease-out with a small overshoot, used for the hyphen snapping into place.
-fn snap(x: f32) -> f32 {
+/// Overshooting pop used when the dot first appears.
+fn pop(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0) - 1.0;
     1.0 + 2.7 * x.powi(3) + 1.7 * x.powi(2)
 }
 
-fn alpha(color: Color32, amount: f32) -> Color32 {
-    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (255.0 * amount.clamp(0.0, 1.0)) as u8)
-}
-
-/// Soft glow: stacked translucent discs.
-fn glow_dot(painter: &egui::Painter, center: egui::Pos2, radius: f32, strength: f32) {
-    for (scale, a) in [(4.2, 0.05), (3.0, 0.08), (2.1, 0.14), (1.45, 0.24)] {
-        painter.circle_filled(center, radius * scale, alpha(BLUE, a * strength));
-    }
-    painter.circle_filled(center, radius, BLUE);
-    painter.circle_filled(center, radius * 0.45, alpha(Color32::from_rgb(190, 214, 255), 0.9 * strength));
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[derive(Default)]
@@ -62,9 +55,51 @@ pub struct Splash {
     started: Option<Instant>,
     skipped_at: Option<f32>,
     finished: bool,
+    goo: Option<TextureHandle>,
 }
 
 impl Splash {
+    /// Renders the central metaball (one core plus four lobes) into a small texture.
+    fn paint_goo(&mut self, ctx: &egui::Context, painter: &egui::Painter, center: egui::Pos2, unit: f32, t: f32) {
+        const N: usize = 96;
+        let k = phase(t, POP_END, GOO_END);
+        // Two knead cycles: lobes reach out, twist a quarter turn, retract.
+        let cycle = (k * 2.0).fract();
+        let reach = (cycle * std::f32::consts::PI).sin().powf(0.8) * if k >= 1.0 { 0.0 } else { 1.0 };
+        let twist = std::f32::consts::FRAC_PI_4 + ease(k) * std::f32::consts::PI;
+        let core_r = 0.16 * pop(phase(t, 0.0, POP_END)).max(0.0);
+        let breathe = 1.0 + 0.06 * (t * 9.0).sin() * (1.0 - k);
+        let mut balls = vec![(0.0_f32, 0.0_f32, core_r * breathe * (1.0 - 0.18 * reach))];
+        for i in 0..4 {
+            let a = twist + i as f32 * std::f32::consts::FRAC_PI_2;
+            let d = 0.36 * reach;
+            balls.push((a.cos() * d, a.sin() * d, 0.085 * (0.25 + 0.75 * reach)));
+        }
+        let mut pixels = Vec::with_capacity(N * N);
+        for py in 0..N {
+            let y = (py as f32 + 0.5) / N as f32 - 0.5;
+            for px in 0..N {
+                let x = (px as f32 + 0.5) / N as f32 - 0.5;
+                let field: f32 = balls.iter().map(|&(bx, by, r)| r * r / ((x - bx).powi(2) + (y - by).powi(2) + 1e-5)).sum();
+                let a = smoothstep(0.9, 1.1, field);
+                let glow = (field * 0.18).min(0.35) * (1.0 - a);
+                // Fade to nothing before the texture edge so no square outline shows.
+                let edge = 1.0 - smoothstep(0.40, 0.49, x.abs().max(y.abs()));
+                let alpha = (a + glow).min(1.0) * edge;
+                pixels.push(Color32::from_rgba_unmultiplied(BLUE.r(), BLUE.g(), BLUE.b(), (alpha * 255.0) as u8));
+            }
+        }
+        let image = ColorImage { size: [N, N], source_size: egui::vec2(N as f32, N as f32), pixels };
+        match &mut self.goo {
+            Some(texture) => texture.set(image, TextureOptions::LINEAR),
+            slot => *slot = Some(ctx.load_texture("startup_goo", image, TextureOptions::LINEAR)),
+        }
+        if let Some(texture) = &self.goo {
+            let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(unit));
+            painter.image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+        }
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> bool {
         if self.finished {
             return false;
@@ -74,103 +109,69 @@ impl Splash {
             return false;
         }
         let mut t = self.started.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-        // Any click or key press skips straight to the fade-out.
-        if self.skipped_at.is_none() && t > 0.2 && t < HOLD_END && ctx.input(|i| i.pointer.any_pressed()
+        // Any click or key press jumps to the flood and reveal.
+        if self.skipped_at.is_none() && t > 0.2 && t < GOO_END && ctx.input(|i| i.pointer.any_pressed()
             || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))) {
             self.skipped_at = Some(t);
         }
-        if let Some(at) = self.skipped_at { t = HOLD_END + (t - at).max(0.0) * 1.6; }
+        if let Some(at) = self.skipped_at { t = GOO_END + (t - at).max(0.0); }
         if t >= DURATION {
             self.finished = true;
+            self.goo = None;
             return false;
         }
         let rect = ctx.content_rect();
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("startup_splash")));
-        let fade = ease(phase(t, HOLD_END, DURATION));
-        let reveal = 1.0 - fade;
-        painter.rect_filled(rect, 0, alpha(NIGHT, reveal));
         let center = rect.center();
+        let unit = rect.width().min(rect.height()) * 0.42;
+        let diagonal = rect.size().length() * 0.5;
+        let cell = (rect.width().max(rect.height()) / 18.0).max(24.0);
 
-        // Wordmark layout: "sl", a gap for the hyphen, "envy".
-        let size = (rect.width() * 0.07).clamp(40.0, 96.0);
-        let font = egui::FontId::proportional(size);
-        let letters: Vec<(char, f32)> = "sl envy".chars().map(|c| {
-            let w = if c == ' ' { size * 0.42 } else { painter.layout_no_wrap(c.to_string(), font.clone(), BLUE).size().x };
-            (c, w)
-        }).collect();
-        let spacing = size * 0.03;
-        let total: f32 = letters.iter().map(|(_, w)| w + spacing).sum::<f32>() - spacing;
-        let left = center.x - total / 2.0;
-        let mid_y = center.y + size * 0.08;
-
-        if t < PULSE_END {
-            let pulse = 0.5 + 0.5 * (t * std::f32::consts::TAU * 1.6).sin();
-            let appear = ease(t / 0.25);
-            glow_dot(&painter, center, (5.5 + 2.0 * pulse) * appear, 0.6 + 0.4 * pulse);
-        } else if t < LETTERS_END {
-            // Ribbon: a waving line that stretches out, then is consumed as the letters form.
-            let stretch = ease(phase(t, PULSE_END, RIBBON_END));
-            let fold = ease(phase(t, RIBBON_END, LETTERS_END));
-            let half = total / 2.0 * stretch;
-            let x0 = (center.x - half).max(left + total * fold);
-            let x1 = center.x + half;
-            if x1 > x0 + 1.0 {
-                let steps = 64;
-                let amplitude = size * 0.16 * (1.0 - fold) * stretch;
-                let points: Vec<egui::Pos2> = (0..=steps).map(|i| {
-                    let u = i as f32 / steps as f32;
-                    let x = x0 + (x1 - x0) * u;
-                    let y = mid_y + amplitude * ((x - left) / total * 9.0 - t * 7.0).sin();
-                    egui::pos2(x, y)
-                }).collect();
-                let thickness = (size * 0.10 * (1.0 - 0.5 * stretch)).max(2.0);
-                painter.add(egui::Shape::line(points.clone(), egui::Stroke::new(thickness * 3.2, alpha(BLUE, 0.12))));
-                painter.add(egui::Shape::line(points, egui::Stroke::new(thickness, BLUE)));
-            }
-            if t < RIBBON_END { glow_dot(&painter, center, 4.0 * (1.0 - stretch) + 0.01, 0.6); }
+        if t < FLOOD_END {
+            painter.rect_filled(rect, 0, NIGHT);
         }
-
-        if t >= RIBBON_END {
-            let glow = 1.0 - fade;
-            let mut x = left;
-            let count = letters.iter().filter(|(c, _)| *c != ' ').count() as f32;
-            let mut index = 0.0;
-            for &(c, w) in &letters {
-                if c != ' ' {
-                    // Letters fold out of the ribbon, left to right.
-                    let start = RIBBON_END + (LETTERS_END - RIBBON_END - 0.25) * index / count;
-                    let k = ease(phase(t, start, start + 0.3));
-                    if k > 0.0 {
-                        let rise = (1.0 - k) * size * 0.25;
-                        let probe = painter.layout_no_wrap(c.to_string(), font.clone(), BLUE);
-                        let pos = egui::pos2(x, center.y - probe.size().y / 2.0 + rise);
-                        for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0), (-1.5, -1.5), (1.5, 1.5), (1.5, -1.5), (-1.5, 1.5)] {
-                            let halo = painter.layout_no_wrap(c.to_string(), font.clone(), alpha(BLUE, 0.13 * k * glow));
-                            painter.galley(pos + egui::vec2(dx, dy), halo, Color32::TRANSPARENT);
-                        }
-                        let ink = alpha(BLUE.lerp_to_gamma(Color32::from_rgb(120, 168, 255), 0.25 * glow), k * reveal);
-                        let glyph = painter.layout_no_wrap(c.to_string(), font.clone(), ink);
-                        painter.galley(pos, glyph, Color32::TRANSPARENT);
-                    }
-                    index += 1.0;
-                } else {
-                    // The hyphen arrives last, dropping in from above with a snap.
-                    let k = phase(t, LETTERS_END, HYPHEN_END);
-                    if k > 0.0 {
-                        let s = snap(k);
-                        let target = egui::pos2(x + w / 2.0, mid_y);
-                        let from = target + egui::vec2(size * 0.9, -size * 0.9);
-                        let pos = from + (target - from) * s;
-                        let bar = egui::Rect::from_center_size(pos, egui::vec2(w * 0.78, (size * 0.085).max(3.0)));
-                        painter.rect_filled(bar.expand(3.0), 4, alpha(BLUE, 0.15 * glow));
-                        painter.rect_filled(bar, 2, alpha(BLUE, ease(k * 3.0) * reveal));
+        if t < GOO_END {
+            self.paint_goo(ctx, &painter, center, unit, t);
+        } else if t < FLOOD_END {
+            // The dot swells until it floods the window.
+            let f = ease_in(phase(t, GOO_END, FLOOD_END));
+            let radius = unit * 0.16 + (diagonal * 1.05 - unit * 0.16) * f;
+            painter.circle_filled(center, radius, BLUE);
+            // Dark polka dots bloom inside the flood, rippling out from the centre.
+            let cols = (rect.width() / cell).ceil() as i32 + 1;
+            let rows = (rect.height() / cell).ceil() as i32 + 1;
+            for row in 0..rows {
+                for col in 0..cols {
+                    let offset = if row % 2 == 0 { 0.0 } else { cell * 0.5 };
+                    let p = egui::pos2(rect.left() + col as f32 * cell + offset, rect.top() + row as f32 * cell);
+                    let d = (p - center).length();
+                    if d > radius - cell * 0.4 { continue; }
+                    let local = ((radius - d) / (cell * 3.0)).clamp(0.0, 1.0);
+                    painter.circle_filled(p, cell * 0.16 * ease(local), NIGHT);
+                }
+            }
+        } else {
+            // Halftone reveal: the blue sheet becomes a grid of dots that shrink away,
+            // starting at the centre, so the editor shows through the gaps.
+            let r = phase(t, FLOOD_END, DURATION);
+            let cols = (rect.width() / cell).ceil() as i32 + 1;
+            let rows = (rect.height() / cell).ceil() as i32 + 1;
+            for row in 0..rows {
+                for col in 0..cols {
+                    let offset = if row % 2 == 0 { 0.0 } else { cell * 0.5 };
+                    let p = egui::pos2(rect.left() + col as f32 * cell + offset, rect.top() + row as f32 * cell);
+                    let delay = (p - center).length() / diagonal * 0.45;
+                    let local = ((r - delay) / 0.55).clamp(0.0, 1.0);
+                    let size = cell * 0.78 * (1.0 - ease(local));
+                    if size > 0.3 {
+                        painter.circle_filled(p, size, BLUE);
+                        painter.circle_filled(p, (cell * 0.16).min(size * 0.5) * (1.0 - local), NIGHT);
                     }
                 }
-                x += w + spacing;
             }
         }
         ctx.request_repaint_after(Duration::from_millis(16));
-        // Keep the editor hidden until the wordmark has held; let it show through the fade.
-        t < HOLD_END
+        // Keep the editor hidden until the reveal starts.
+        t < FLOOD_END
     }
 }
