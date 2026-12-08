@@ -49,12 +49,22 @@ pub struct ChromaKey {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai: Option<GameplayMatte>,
     pub(crate) matte_preview: bool,
+    /// 0 = RGB distance (original), 1 = chroma (YUV, ignores brightness), 2 = hue (HSV).
+    #[serde(default)]
+    pub algorithm: u8,
+    /// Shrinks the matte inward by this many pixels to remove fringes.
+    #[serde(default)]
+    pub choke: f64,
+    /// Blurs the matte edge (pixels) for a softer composite.
+    #[serde(default)]
+    pub feather: f64,
 }
 
 impl Default for ChromaKey {
     fn default() -> Self {
         Self { color: [0, 255, 0], tolerance: 0.18, softness: 0.08, spill: 0.0,
-            use_color: true, lyric_depth_only: false, mask: None, ai: None, matte_preview: false }
+            use_color: true, lyric_depth_only: false, mask: None, ai: None, matte_preview: false,
+            algorithm: 1, choke: 0.0, feather: 0.0 }
     }
 }
 

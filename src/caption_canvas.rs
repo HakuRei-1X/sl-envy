@@ -1,5 +1,5 @@
 //! Pointer interaction with the caption in the currently displayed preview frame.
-use super::{model, render, Inspector, NativeEditor, ACCENT};
+use super::{model, render, Inspector, NativeEditor, accent};
 use eframe::egui::{self, Align, Align2, FontId, Pos2, Rect, Vec2};
 
 #[derive(Clone, Copy)]
@@ -143,7 +143,7 @@ impl NativeEditor {
             .interact(hit, id.with(index), if can_drag {egui::Sense::click_and_drag()} else {egui::Sense::click()})
             .on_hover_cursor(if can_drag {egui::CursorIcon::Move} else {egui::CursorIcon::PointingHand});
         if response.hovered() {
-            ui.painter().rect_stroke(hit,3.0,(1.0,ACCENT.gamma_multiply(0.65)),egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(hit,3.0,(1.0,accent().gamma_multiply(0.65)),egui::StrokeKind::Inside);
         }
         if response.clicked() || response.secondary_clicked() {
             let draft = QuickLyric {
@@ -204,7 +204,7 @@ impl NativeEditor {
                 hit.translate(to_screen(next) - to_screen(drag.anchor))
                     .intersect(canvas),
                 5.0,
-                (1.0, ACCENT),
+                (1.0, accent()),
                 egui::StrokeKind::Inside,
             );
         }

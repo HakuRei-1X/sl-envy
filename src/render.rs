@@ -984,9 +984,19 @@ fn build_graph_at(
             let matte = if key.matte_preview && !matches!(target, RenderTarget::Export) {
                 ",alphaextract,format=yuv420p"
             } else { "" };
-            let color = if key.use_color {
-                format!(",colorkey=0x{r:02x}{g:02x}{b:02x}:{tolerance:.6}:{softness:.6}{spill}")
+            let hex = format!("0x{r:02x}{g:02x}{b:02x}");
+            let color = if !key.use_color { String::new() } else { match key.algorithm {
+                // Chroma keying in YUV separates the screen colour from shadows and highlights on it.
+                1 | 2 => format!(",format=yuva444p,chromakey={hex}:{tolerance:.6}:{:.6},format=rgba{spill}", softness * 0.5),
+                _ => format!(",colorkey={hex}:{tolerance:.6}:{softness:.6}{spill}"),
+            }};
+            // Matte refinement: choke (erode) then feather (blur) the alpha channel only.
+            let refine = if key.use_color && (key.choke > 0.0 || key.feather > 0.0) {
+                let erode = ",erosion".repeat(key.choke.round().clamp(0.0, 12.0) as usize);
+                let blur = if key.feather > 0.0 { format!(",gblur=sigma={:.3}", key.feather.clamp(0.0, 20.0)) } else { String::new() };
+                format!(",split[keyrgb{i}][keya{i}];[keya{i}]alphaextract{erode}{blur}[keyalpha{i}];[keyrgb{i}][keyalpha{i}]alphamerge")
             } else { String::new() };
+            let color = format!("{color}{refine}");
             let mut keyed = format!("[{picture}]null{shutter}{display_rate},format=rgba{color},{pad}:black@0{fades}");
             if let Some(ai) = &key.ai {
                 let mask = ai.path(clip).filter(|p| p.is_file()).ok_or_else(||
@@ -1753,3 +1763,4 @@ mod tests {
         assert!(!preview.contains("fps=60"));
     }
 }
+

@@ -43,10 +43,33 @@ impl NativeEditor {
                         }
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label("Keyer");
+                    for (value, label, tip) in [(1u8, "Chroma", "Keys the screen colour in YUV. Best for green and blue screens with uneven lighting."),
+                        (0, "RGB", "The original RGB-distance keyer.")] {
+                        if ui.add(workspace_ui::option_button(key.algorithm == value, label)).on_hover_text(tip).clicked() && key.algorithm != value {
+                            key.algorithm = value;
+                            changed = true;
+                        }
+                    }
+                });
                 changed |= ui.add(workspace_ui::compact_slider(&mut key.tolerance, 0.001..=1.0, |s| s.text("Tolerance"))).changed();
                 changed |= ui.add(workspace_ui::compact_slider(&mut key.softness, 0.0..=1.0, |s| s.text("Edge softness"))).changed();
                 if key.color[1].max(key.color[2]) > key.color[0] && key.color[1] != key.color[2] {
                     changed |= ui.add(workspace_ui::compact_slider(&mut key.spill, 0.0..=1.0, |s| s.text("Spill suppression"))).changed();
+                }
+                ui.label(egui::RichText::new("Matte refinement").size(11.0).color(crate::TEXT_DIM));
+                changed |= ui.add(workspace_ui::compact_slider(&mut key.choke, 0.0..=12.0, |s| s.text("Choke (px)").step_by(1.0))).changed();
+                changed |= ui.add(workspace_ui::compact_slider(&mut key.feather, 0.0..=20.0, |s| s.text("Feather (px)"))).changed();
+                if workspace_ui::small_button(ui, "Auto-tune for screen")
+                    .on_hover_text("Sensible starting values for a green or blue screen").clicked() {
+                    key.algorithm = 1;
+                    key.tolerance = 0.22;
+                    key.softness = 0.10;
+                    key.spill = 0.6;
+                    key.choke = 1.0;
+                    key.feather = 1.2;
+                    changed = true;
                 }
                 }
                 let mut mask_enabled = key.mask.is_some();

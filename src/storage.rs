@@ -16,7 +16,10 @@ pub fn data_dir() -> PathBuf {
     base.join("Sl-Envy Native")
 }
 
-const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(60);
+static AUTOSAVE_SECONDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60);
+pub fn set_autosave_seconds(seconds: u64) { AUTOSAVE_SECONDS.store(seconds.clamp(5, 3600), std::sync::atomic::Ordering::Relaxed); }
+#[allow(non_snake_case)]
+fn AUTOSAVE_INTERVAL() -> Duration { Duration::from_secs(AUTOSAVE_SECONDS.load(std::sync::atomic::Ordering::Relaxed)) }
 
 pub struct History {
     pub draft: Option<PathBuf>,
@@ -80,11 +83,11 @@ impl History {
         } else {
             self.current != self.last_draft
         };
-        unsaved.then(|| AUTOSAVE_INTERVAL.saturating_sub(self.last_sync.elapsed()))
+        unsaved.then(|| AUTOSAVE_INTERVAL().saturating_sub(self.last_sync.elapsed()))
     }
 
     pub fn sync(&mut self, force: bool) -> Result<(),String> {
-        if !force && self.last_sync.elapsed() < AUTOSAVE_INTERVAL { return Ok(()); }
+        if !force && self.last_sync.elapsed() < AUTOSAVE_INTERVAL() { return Ok(()); }
         self.last_sync = Instant::now();
         if self.current == self.saved {
             self.saved();

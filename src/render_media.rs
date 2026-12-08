@@ -126,6 +126,7 @@ fn traced_foreground_moves_in_clip_time_and_combines_with_the_color_key() {
     }
     let key = project.clips[1].chroma_key.as_mut().unwrap();
     key.use_color = true;
+    key.algorithm = 0; // covers mask + key composition, not the choice of keyer
     let keyed = preview(&project);
     // The eight-pixel key patch is upsampled from 4:2:0 for the monitor.
     let hole = sample(&keyed, 2, 12, 20);

@@ -1404,7 +1404,7 @@ impl NativeEditor {
                 ui.horizontal(|ui| {
                     ui.image((self.logo.id(), egui::vec2(32.0, 32.0)));
                     ui.heading("Envy");
-                    ui.label(egui::RichText::new("Local assistant").color(crate::ACCENT));
+                    ui.label(egui::RichText::new("Local assistant").color(crate::accent()));
                 });
             });
         egui::TopBottomPanel::bottom("envy_composer")
@@ -1501,7 +1501,7 @@ impl NativeEditor {
                                         if name == "You" {
                                             egui::Color32::LIGHT_GRAY
                                         } else {
-                                            crate::ACCENT
+                                            crate::accent()
                                         },
                                     ));
                                     ui.label(body);
