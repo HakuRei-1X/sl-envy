@@ -147,8 +147,8 @@ impl NativeEditor {
             if ui.available_width() > capsule_width {
                 ui.add_space(((ui.available_width() - capsule_width) / 2.0 - ui.spacing().item_spacing.x).max(0.0));
             }
-            let capsule = egui::Frame::new().fill(PANEL).stroke((1.0, BORDER)).corner_radius(17)
-                .shadow(egui::Shadow { offset: [0, 2], blur: 6, spread: 0, color: Color32::from_black_alpha(140) })
+            let capsule = egui::Frame::new().fill(BG).stroke((1.0, BORDER)).corner_radius(4)
+
                 .inner_margin(egui::Margin::symmetric(8, 2))
                 .show(ui, |ui| self.transport_capsule(ui, ctx, duration, show_duration));
             let width = capsule.response.rect.width();

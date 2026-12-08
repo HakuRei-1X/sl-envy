@@ -1,13 +1,134 @@
-use super::{BG, BORDER, PANEL, ACCENT, TEXT};
+use super::{BG, BORDER, HEADER, PANEL, ACCENT, SEAM, TEXT, TEXT_DIM};
 use eframe::egui::{self, Color32, RichText};
 
 mod presets;
 pub use presets::style_presets;
 
+/// Flat, edge-to-edge dock. Panels butt against each other and are separated by
+/// a dark seam (the panel separator), like a desktop editing suite.
 pub fn dock_frame(margin: egui::Margin) -> egui::Frame {
-    egui::Frame::new().fill(PANEL).inner_margin(margin).outer_margin(4)
-        .corner_radius(14).stroke((1.0, Color32::from_gray(52)))
-        .shadow(egui::Shadow { offset: [0, 2], blur: 9, spread: 0, color: Color32::from_black_alpha(105) })
+    egui::Frame::new().fill(PANEL).inner_margin(margin)
+}
+
+/// Small app mark for the title bar: logo tile plus a tracked wordmark.
+pub fn brand_mark(ui: &mut egui::Ui, logo: egui::TextureId) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(98.0, 24.0), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let icon = egui::Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - 10.0), egui::Vec2::splat(20.0));
+    painter.image(logo, icon, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
+    let job = egui::text::LayoutJob::single_section("SL-ENVY".into(), egui::TextFormat {
+        font_id: egui::FontId::proportional(12.0), extra_letter_spacing: 1.2, color: TEXT, ..Default::default() });
+    let galley = painter.layout_job(job);
+    let pos = egui::pos2(icon.right() + 8.0, rect.center().y - galley.size().y / 2.0);
+    painter.galley(pos, galley.clone(), TEXT);
+    painter.circle_filled(egui::pos2(pos.x + galley.size().x + 5.0, rect.center().y + 3.0), 2.0, ACCENT);
+    response.on_hover_text("Sl-Envy Studio 0.9.0")
+}
+
+/// A menu row with a right-aligned shortcut hint.
+pub fn menu_entry<'a>(label: &'a str, shortcut: &'a str) -> egui::Button<'a> {
+    egui::Button::new(label).shortcut_text(RichText::new(shortcut).size(11.0).color(TEXT_DIM))
+}
+
+pub fn menu_item(ui: &mut egui::Ui, label: &str, shortcut: &str) -> egui::Response {
+    ui.add(menu_entry(label, shortcut))
+}
+
+/// One page in the bottom page switcher: a drawn glyph over a short label.
+pub fn page_tab(ui: &mut egui::Ui, rect: egui::Rect, label: &str, selected: bool) -> egui::Response {
+    let response = ui.interact(rect, ui.id().with(("page_tab", label)), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered());
+    let chosen = ui.ctx().animate_bool_responsive(response.id.with("chosen"), selected);
+    let painter = ui.painter_at(rect);
+    if hover > 0.0 { painter.rect_filled(rect.shrink(3.0), 3, fade(Color32::from_white_alpha(10), hover)); }
+    let ink = TEXT_DIM.lerp_to_gamma(TEXT, hover).lerp_to_gamma(ACCENT, chosen);
+    let glyph = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 15.0), egui::vec2(18.0, 14.0));
+    page_glyph(&painter, glyph, label, ink);
+    painter.text(egui::pos2(rect.center().x, rect.bottom() - 10.0), egui::Align2::CENTER_CENTER, label,
+        egui::FontId::proportional(10.5), ink);
+    if chosen > 0.0 {
+        let w = 26.0 * chosen;
+        painter.rect_filled(egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 1.5),
+            egui::vec2(w, 2.0)), 1, fade(ACCENT, chosen));
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
+    response.on_hover_text(format!("{label} page"))
+}
+
+fn page_glyph(painter: &egui::Painter, r: egui::Rect, label: &str, ink: Color32) {
+    let s = egui::Stroke::new(1.4_f32, ink);
+    let p = |x: f32, y: f32| egui::pos2(r.left() + x * r.width(), r.top() + y * r.height());
+    match label {
+        "Media" => {
+            // Film frame with sprocket holes.
+            painter.rect_stroke(r, 2, s, egui::StrokeKind::Inside);
+            for y in [0.22, 0.5, 0.78] {
+                painter.circle_filled(p(0.14, y), 1.1, ink);
+                painter.circle_filled(p(0.86, y), 1.1, ink);
+            }
+            painter.vline(p(0.28, 0.0).x, r.y_range(), s);
+            painter.vline(p(0.72, 0.0).x, r.y_range(), s);
+        }
+        "Edit" => {
+            // Two clips on a track and a playhead.
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.0, 0.18), p(0.46, 0.48)), 1, s, egui::StrokeKind::Inside);
+            painter.rect_stroke(egui::Rect::from_min_max(p(0.3, 0.6), p(1.0, 0.9)), 1, s, egui::StrokeKind::Inside);
+            painter.vline(p(0.62, 0.0).x, r.top() - 1.0..=r.bottom() + 1.0, (1.6, ink));
+        }
+        "Audio" => {
+            for (i, h) in [0.35, 0.8, 0.55, 1.0, 0.45, 0.7, 0.3].into_iter().enumerate() {
+                let x = p(0.07 + i as f32 * 0.143, 0.0).x;
+                painter.vline(x, (r.center().y - h * r.height() / 2.0)..=(r.center().y + h * r.height() / 2.0), (1.8, ink));
+            }
+        }
+        "Lyrics" => {
+            painter.hline(p(0.0, 0.0).x..=p(1.0, 0.0).x, p(0.0, 0.15).y, s);
+            painter.hline(p(0.0, 0.0).x..=p(0.72, 0.0).x, p(0.0, 0.5).y, s);
+            painter.hline(p(0.0, 0.0).x..=p(0.86, 0.0).x, p(0.0, 0.85).y, s);
+            painter.circle_filled(p(0.92, 0.5), 2.0, ink);
+        }
+        "Look" => {
+            // Overlapping colour wheels.
+            let rad = r.height() * 0.38;
+            painter.circle_stroke(p(0.36, 0.42), rad, s);
+            painter.circle_stroke(p(0.64, 0.42), rad, s);
+            painter.circle_stroke(p(0.5, 0.68), rad, s);
+        }
+        _ => {
+            // Deliver: arrow rising out of a tray.
+            painter.line_segment([p(0.5, 0.72), p(0.5, -0.05)], s);
+            painter.line_segment([p(0.28, 0.2), p(0.5, -0.05)], s);
+            painter.line_segment([p(0.72, 0.2), p(0.5, -0.05)], s);
+            painter.add(egui::Shape::line(vec![p(0.05, 0.5), p(0.05, 1.0), p(0.95, 1.0), p(0.95, 0.5)], s));
+        }
+    }
+}
+
+/// Slim title strip across the top of a dock. Returns the strip's inner Ui so
+/// callers can place compact tools on the right.
+pub fn panel_header<R>(ui: &mut egui::Ui, title: &str,
+    tools: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let height = 26.0;
+    let clip = ui.clip_rect();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    // Bleed the strip to the dock's edges, past the frame's inner margin.
+    let top = if rect.top() - clip.top() < 16.0 { clip.top() } else { rect.top() - 3.0 };
+    let strip = egui::Rect::from_min_max(egui::pos2(clip.left(), top),
+        egui::pos2(clip.right(), rect.bottom()));
+    let painter = ui.painter();
+    painter.rect_filled(strip, 0, HEADER);
+    painter.hline(strip.x_range(), strip.bottom() - 0.5, (1.0, SEAM));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(0.0, 1.0)))
+        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+    child.label(RichText::new(title).size(12.0).strong().color(TEXT));
+    let inner = child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().button_padding = egui::vec2(7.0, 2.0);
+        tools(ui)
+    }).inner;
+    ui.add_space(4.0);
+    inner
 }
 
 /// A native-looking edge for the borderless window, painted above every dock but below menus.
@@ -85,7 +206,7 @@ pub fn brand_lockup(ui: &mut egui::Ui, logo: egui::TextureId, compact: bool) -> 
     painter.text(
         egui::pos2(name_pos.x, rect.center().y + 5.0) + offset,
         egui::Align2::LEFT_TOP,
-        "NATIVE 0.8.6",
+        "STUDIO 0.9.0",
         egui::FontId::proportional(8.5),
         fade(Color32::from_gray(132).lerp_to_gamma(Color32::from_gray(174), hover), reveal),
     );
@@ -102,7 +223,7 @@ pub fn brand_lockup(ui: &mut egui::Ui, logo: egui::TextureId, compact: bool) -> 
 
 pub fn eyebrow(ui: &mut egui::Ui, text: &str) {
     ui.add_space(3.0);
-    ui.label(RichText::new(text).size(12.0).strong().color(TEXT));
+    ui.label(RichText::new(text).size(11.0).strong().color(TEXT_DIM));
 }
 
 pub(crate) fn ambient_motion_enabled(ctx: &egui::Context) -> bool {
@@ -152,37 +273,22 @@ pub(crate) fn button_face(ui: &egui::Ui, response: &egui::Response,
     let press = ui.ctx().animate_bool_responsive(response.id.with("press"), enabled && response.is_pointer_button_down_on());
     let chosen = ui.ctx().animate_bool_responsive(response.id.with("selected"), enabled && selected);
     let (fill, border) = if !enabled {
-        (Color32::from_gray(16), Color32::from_gray(40))
+        (Color32::from_rgb(34, 35, 40), Color32::from_rgb(42, 44, 50))
     } else if primary {
-        (Color32::from_gray(56), Color32::from_gray(232))
+        (Color32::from_rgb(33, 122, 86), Color32::from_rgb(52, 168, 118))
     } else {
-        (Color32::from_gray(22), Color32::from_gray(92))
+        (Color32::from_rgb(44, 46, 53), Color32::from_rgb(56, 59, 67))
     };
-    let fill = fill.lerp_to_gamma(ACCENT, 0.12 * chosen);
-    let fill = fill.gamma_multiply(1.0 + 0.3 * hover);
-    let face = rect.shrink(press);
-    let fill = fill.gamma_multiply(1.0 - 0.26 * press);
-    let border = border.lerp_to_gamma(Color32::WHITE, 0.6 * hover);
+    let fill = fill.lerp_to_gamma(Color32::from_rgb(34, 66, 56), 0.8 * chosen);
+    let fill = fill.lerp_to_gamma(Color32::WHITE, 0.07 * hover);
+    let fill = fill.lerp_to_gamma(Color32::BLACK, 0.18 * press);
+    let border = border.lerp_to_gamma(ACCENT, 0.55 * chosen).lerp_to_gamma(Color32::from_gray(120), 0.35 * hover);
     let mut shapes = vec![
-        egui::Shape::rect_filled(face, 4, fill),
-        egui::Shape::rect_stroke(face, 4, (1.0, border), egui::StrokeKind::Inside)];
-    if face.width() > 14.0 {
-        let rim = (31.0 - 19.0 * press) as u8;
-        shapes.push(egui::Shape::line_segment(
-            [egui::pos2(face.left() + 6.0, face.top() + 1.4),
-             egui::pos2(face.right() - 6.0, face.top() + 1.4)],
-            (0.7, Color32::from_white_alpha(if enabled { rim } else { 12 }))));
-    }
-    if chosen > 0.0 {
-        let width = (rect.width() * 0.4).min(28.0) * chosen;
-        let y = rect.bottom() - 2.5;
-        shapes.push(egui::Shape::line_segment(
-            [egui::pos2(rect.center().x - width / 2.0, y), egui::pos2(rect.center().x + width / 2.0, y)],
-            (1.5, fade(ACCENT, chosen))));
-    }
+        egui::Shape::rect_filled(rect, 3, fill),
+        egui::Shape::rect_stroke(rect, 3, (1.0, border), egui::StrokeKind::Inside)];
     if response.has_focus() {
-        shapes.push(egui::Shape::rect_stroke(rect.shrink(1.0), 5,
-            (1.5, Color32::WHITE), egui::StrokeKind::Inside));
+        shapes.push(egui::Shape::rect_stroke(rect.expand(1.0), 4,
+            (1.5, ACCENT), egui::StrokeKind::Outside));
     }
     egui::Shape::Vec(shapes)
 }
@@ -314,7 +420,7 @@ pub fn menu_button<'a, R>(ui: &mut egui::Ui, label: impl egui::IntoAtoms<'a>,
 }
 
 pub fn option_button<'a>(selected: bool, label: impl egui::IntoAtoms<'a>) -> FacetButton<'a> {
-    action(label).selected(selected).min_size(egui::vec2(40.0,34.0))
+    action(label).selected(selected).min_size(egui::vec2(30.0,24.0))
 }
 
 pub fn choice<'a, T: PartialEq>(ui: &mut egui::Ui, current: &mut T, value: T,
@@ -328,12 +434,12 @@ pub fn choice<'a, T: PartialEq>(ui: &mut egui::Ui, current: &mut T, value: T,
 }
 
 pub fn toggle(ui: &mut egui::Ui, current: &mut bool, label: &str) -> egui::Response {
-    let text = if *current { format!("{label}     ") } else { label.into() };
+    let text = if *current { format!("{label}       ") } else { label.into() };
     let mut response = ui.add(option_button(*current, text));
     let on = ui.ctx().animate_bool_responsive(response.id.with("on_badge"), *current);
     if on > 0.0 {
         let badge = egui::Rect::from_center_size(
-            egui::pos2(response.rect.right()-15.0,response.rect.center().y-1.0),egui::vec2(20.0,13.0));
+            egui::pos2(response.rect.right()-14.0,response.rect.center().y),egui::vec2(19.0,12.0));
         ui.painter().rect_filled(badge,2,fade(ACCENT,on));
         ui.painter().text(badge.center(),egui::Align2::CENTER_CENTER,"On",
             egui::FontId::proportional(10.0),fade(Color32::BLACK,on));
@@ -443,12 +549,11 @@ pub fn primary(text: &str) -> FacetButton<'_> {
 }
 
 pub fn capsule(text: &str, selected: bool) -> FacetButton<'_> {
-    action(text).selected(selected).min_size(egui::vec2(44.0,32.0))
+    action(text).selected(selected).min_size(egui::vec2(34.0,24.0))
 }
 
 pub fn raised_surface(painter: &egui::Painter, rect: egui::Rect, radius: u8, fill: Color32, edge: Color32, rim: Color32) {
-    let shadow = egui::Shadow { offset: [0, 2], blur: 5, spread: 0, color: Color32::from_black_alpha(135) };
-    painter.add(shadow.as_shape(rect, radius));
+    let radius = radius.min(4);
     painter.rect_filled(rect, radius, fill);
     painter.rect_stroke(rect, radius, (1.0, edge), egui::StrokeKind::Inside);
     if rect.width() > 2.0 * f32::from(radius) {
@@ -464,11 +569,13 @@ pub fn asset_card(ui: &mut egui::Ui, title: &str, summary: &str, selected: bool,
     let painter = ui.painter_at(bounds);
     let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered());
     let chosen = ui.ctx().animate_bool_responsive(response.id.with("selected"), selected || response.has_focus());
-    let fill = PANEL.lerp_to_gamma(BORDER, hover).lerp_to_gamma(Color32::from_gray(40), chosen);
-    let stroke = BORDER.lerp_to_gamma(Color32::from_gray(180), hover).lerp_to_gamma(Color32::WHITE, chosen);
-    raised_surface(&painter, bounds.shrink2(egui::vec2(0.0, 1.5)), 6,
-        if chosen <= 0.0 && hover <= 0.0 { Color32::from_gray(24) } else { fill }, stroke,
-        Color32::from_gray(64).lerp_to_gamma(Color32::WHITE, chosen));
+    let fill = PANEL.lerp_to_gamma(HEADER, hover).lerp_to_gamma(Color32::from_rgb(36, 70, 58), chosen);
+    let stroke = BORDER.lerp_to_gamma(Color32::from_gray(180), hover).lerp_to_gamma(ACCENT, chosen * 0.6);
+    painter.rect_filled(bounds.shrink2(egui::vec2(0.0, 1.0)), 3,
+        if chosen <= 0.0 && hover <= 0.0 { PANEL } else { fill });
+    painter.rect_stroke(bounds.shrink2(egui::vec2(0.0, 1.0)), 3,
+        (1.0, if chosen > 0.0 { stroke } else { Color32::TRANSPARENT }), egui::StrokeKind::Inside);
+    painter.hline(bounds.x_range(), bounds.bottom() - 0.5, (1.0, SEAM));
     if chosen > 0.0 {
         let half = (bounds.height() - 16.0) * 0.5 * chosen;
         painter.rect_filled(egui::Rect::from_min_max(
@@ -487,7 +594,7 @@ pub fn asset_card(ui: &mut egui::Ui, title: &str, summary: &str, selected: bool,
     thumbnail(&painter, thumb);
     let x = thumb.right() + 6.0;
     let text_width = (bounds.right() - x - 5.0).max(1.0);
-    for (text, size, color, y) in [(title, 13.0, TEXT, 8.0), (summary, 11.0, TEXT, 30.0)] {
+    for (text, size, color, y) in [(title, 13.0, TEXT, 8.0), (summary, 11.0, TEXT_DIM, 30.0)] {
         let mut layout = egui::text::LayoutJob::simple(text.into(), egui::FontId::proportional(size), color, text_width);
         layout.wrap.max_rows = 1;
         layout.wrap.break_anywhere = true;
@@ -592,7 +699,7 @@ mod slider_tests {
             });
         });
         assert!(bounds.width() < 140.0 && bounds.height() <= 35.0);
-        for label in ["SL-ENVY", "NATIVE 0.8.6"] {
+        for label in ["SL-ENVY", "STUDIO 0.9.0"] {
             assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
                 egui::Shape::Text(text) if text.galley.text() == label)), "missing {label}");
         }

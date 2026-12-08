@@ -53,11 +53,16 @@ use model::{Clip, Project};
 use std::{collections::VecDeque, fs, path::PathBuf,
     sync::mpsc::{self, Receiver, Sender}, time::{Duration, Instant}};
 
-const BG: Color32 = Color32::from_gray(7);
-const PANEL: Color32 = Color32::from_gray(13);
-const BORDER: Color32 = Color32::from_gray(56);
-const ACCENT: Color32 = Color32::WHITE;
-const TEXT: Color32 = Color32::WHITE;
+// Studio palette: graded cool grays so docks, headers and the viewer read as
+// separate layers, plus one signature "envy jade" accent for focus and selection.
+const BG: Color32 = Color32::from_rgb(17, 18, 21);
+const PANEL: Color32 = Color32::from_rgb(30, 31, 36);
+const HEADER: Color32 = Color32::from_rgb(38, 40, 46);
+const SEAM: Color32 = Color32::from_rgb(9, 9, 11);
+const BORDER: Color32 = Color32::from_rgb(58, 61, 69);
+const ACCENT: Color32 = Color32::from_rgb(61, 220, 151);
+const TEXT: Color32 = Color32::from_rgb(224, 226, 232);
+const TEXT_DIM: Color32 = Color32::from_rgb(140, 145, 156);
 /// One short ease for hovers, presses and selection changes. Snappy, never bouncy.
 const INTERFACE_ANIMATION_SECONDS: f32 = 0.13;
 
@@ -71,6 +76,16 @@ const STEPS: [(Inspector, &str); 6] = [
     (Inspector::Lyrics, "Lyrics"),
     (Inspector::Style, "Look & Motion"),
     (Inspector::Export, "Export"),
+];
+
+/// Short page names for the bottom page switcher and the Workspace menu.
+const PAGES: [(Inspector, &str); 6] = [
+    (Inspector::Media, "Media"),
+    (Inspector::Edit, "Edit"),
+    (Inspector::Audio, "Audio"),
+    (Inspector::Lyrics, "Lyrics"),
+    (Inspector::Style, "Look"),
+    (Inspector::Export, "Deliver"),
 ];
 
 const LOOK_SECTIONS: [(Inspector, &str); 4] = [
@@ -233,44 +248,59 @@ impl NativeEditor {
             ctx.set_fonts(definitions);
         }
         let mut style = (*ctx.style()).clone();
-        for (text_style, size) in [(egui::TextStyle::Heading, 19.0), (egui::TextStyle::Body, 14.0),
-            (egui::TextStyle::Button, 14.0), (egui::TextStyle::Small, 12.0)] {
+        for (text_style, size) in [(egui::TextStyle::Heading, 15.0), (egui::TextStyle::Body, 13.0),
+            (egui::TextStyle::Button, 13.0), (egui::TextStyle::Small, 11.0)] {
             style.text_styles.insert(text_style, egui::FontId::proportional(size));
         }
-        style.spacing.interact_size = egui::vec2(44.0, 32.0);
-        style.spacing.combo_height = 280.0;
-        style.spacing.slider_width = 88.0;
+        // Dense, desktop-editor metrics: more of the edit fits on screen.
+        style.spacing.interact_size = egui::vec2(40.0, 26.0);
+        style.spacing.combo_height = 300.0;
+        style.spacing.slider_width = 96.0;
         style.spacing.slider_rail_height = 3.0;
         style.visuals.handle_shape = egui::style::HandleShape::Circle;
         style.visuals.window_fill = PANEL;
+        style.visuals.window_stroke = egui::Stroke::new(1.0_f32, BORDER);
+        style.visuals.window_corner_radius = egui::CornerRadius::same(6);
+        style.visuals.menu_corner_radius = egui::CornerRadius::same(4);
+        style.visuals.window_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(150) };
+        style.visuals.popup_shadow = egui::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(140) };
         style.visuals.panel_fill = PANEL;
+        style.visuals.extreme_bg_color = BG;
+        style.visuals.code_bg_color = BG;
         style.visuals.override_text_color = Some(TEXT);
-        style.visuals.weak_text_color = Some(TEXT);
-        style.visuals.faint_bg_color = BG;
+        style.visuals.weak_text_color = Some(TEXT_DIM);
+        style.visuals.faint_bg_color = HEADER;
         style.visuals.collapsing_header_frame = true;
         style.visuals.slider_trailing_fill = true;
         style.visuals.hyperlink_color = ACCENT;
-        style.spacing.item_spacing = egui::vec2(7.0,7.0);
-        style.spacing.button_padding = egui::vec2(12.0,7.0);
+        style.visuals.striped = true;
+        style.spacing.item_spacing = egui::vec2(6.0, 5.0);
+        style.spacing.button_padding = egui::vec2(9.0, 4.0);
+        style.spacing.menu_margin = egui::Margin::same(5);
+        style.spacing.window_margin = egui::Margin::same(10);
         style.interaction.show_tooltips_only_when_still = true;
         style.interaction.tooltip_delay = 0.45;
         style.interaction.tooltip_grace_time = 0.0;
-        style.visuals.widgets.noninteractive.bg_stroke.color = Color32::from_gray(38);
-        style.visuals.widgets.inactive.bg_fill = Color32::from_gray(22);
-        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_gray(22);
-        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_gray(96));
-        style.visuals.selection.bg_fill = Color32::from_gray(70);
+        style.visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, SEAM);
+        style.visuals.widgets.noninteractive.bg_fill = PANEL;
+        style.visuals.widgets.noninteractive.weak_bg_fill = HEADER;
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(44, 46, 53);
+        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 42, 48);
+        style.visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(54, 57, 65));
+        style.visuals.selection.bg_fill = Color32::from_rgb(34, 96, 72);
         style.visuals.selection.stroke = egui::Stroke::new(1.0_f32, ACCENT);
-        for state in [&mut style.visuals.widgets.inactive,&mut style.visuals.widgets.active,&mut style.visuals.widgets.hovered] {
-            state.corner_radius=egui::CornerRadius::same(9);
+        for state in [&mut style.visuals.widgets.noninteractive, &mut style.visuals.widgets.inactive,
+            &mut style.visuals.widgets.active, &mut style.visuals.widgets.hovered, &mut style.visuals.widgets.open] {
+            state.corner_radius = egui::CornerRadius::same(3);
             state.expansion = 0.0;
         }
-        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_gray(34);
-        style.visuals.widgets.hovered.bg_fill = Color32::from_gray(34);
-        style.visuals.widgets.hovered.bg_stroke.color = Color32::WHITE;
-        style.visuals.widgets.active.weak_bg_fill = Color32::from_gray(44);
-        style.visuals.widgets.active.bg_fill = Color32::from_gray(44);
+        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 55, 63);
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 55, 63);
+        style.visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, Color32::from_rgb(92, 97, 110));
+        style.visuals.widgets.active.weak_bg_fill = Color32::from_rgb(60, 64, 73);
+        style.visuals.widgets.active.bg_fill = Color32::from_rgb(60, 64, 73);
         style.visuals.widgets.active.bg_stroke.color = ACCENT;
+        style.visuals.widgets.open.weak_bg_fill = Color32::from_rgb(48, 51, 59);
         style.interaction.resize_grab_radius_side = 8.0;
         style.animation_time = INTERFACE_ANIMATION_SECONDS;
         ctx.set_style(style);
@@ -1018,10 +1048,11 @@ impl NativeEditor {
     }
 
     fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("topbar").resizable(false)
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(10, 4)))
+        egui::TopBottomPanel::top("topbar").resizable(false).exact_height(34.0)
+            .frame(egui::Frame::new().fill(HEADER).inner_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 }))
             .show(ctx, |ui| {
-                let titlebar = ui.interact(ui.max_rect(), ui.id().with("titlebar"), egui::Sense::click_and_drag());
+                let bar = ui.max_rect();
+                let titlebar = ui.interact(bar, ui.id().with("titlebar"), egui::Sense::click_and_drag());
                 if titlebar.drag_started_by(egui::PointerButton::Primary) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
@@ -1029,102 +1060,175 @@ impl NativeEditor {
                     let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
-                ui.horizontal(|ui| {
-                    workspace_ui::brand_lockup(ui, self.logo.id(), ctx.content_rect().height() < 680.0);
-                    ui.separator();
-                    let title = if self.project.name.trim().is_empty() { "Untitled Edit" } else { self.project.name.as_str() };
-                    let short = if title.chars().count() > 24 {
-                        format!("{}…", title.chars().take(23).collect::<String>())
-                    } else { title.to_owned() };
-                    crate::workspace_ui::menu_button(ui, short, |ui| {
-                        ui.label("Project name");
-                        if ui.text_edit_singleline(&mut self.project.name).changed() {
-                            self.history.changed(&self.project, true);
-                        }
-                        ui.separator();
-                        self.project_menu(ui, ctx);
-                    });
-                    if ui.add_enabled(self.history.can_undo(), workspace_ui::capsule("Undo", false)).on_hover_text("Ctrl+Z").clicked() {
-                        self.undo(ctx, false);
-                    }
-                    if ui.add_enabled(self.history.can_redo(), workspace_ui::capsule("Redo", false)).on_hover_text("Ctrl+Y").clicked() {
-                        self.undo(ctx, true);
-                    }
+                ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, (1.0, SEAM));
+                // The project title sits centered in the title bar, like a desktop suite.
+                let title = if self.project.name.trim().is_empty() { "Untitled Edit" } else { self.project.name.as_str() };
+                let dirty = self.history.save_status(self.input_project.is_some());
+                if bar.width() >= 1180.0 {
+                    ui.painter().text(bar.center(), egui::Align2::CENTER_CENTER,
+                        title, egui::FontId::proportional(12.5), TEXT);
+                }
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    workspace_ui::brand_mark(ui, self.logo.id());
+                    ui.add_space(6.0);
+                    self.menu_bar(ui, ctx);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
                         window_controls(ctx, ui);
-                        if workspace_ui::button(ui, "Envy AI").clicked() { if self.chat.open {
+                        ui.add_space(6.0);
+                        if ui.add(workspace_ui::capsule("Envy AI", self.chat.open)).on_hover_text("Open the local assistant").clicked() {
+                            if self.chat.open {
                                 let id = egui::ViewportId::from_hash_of("envy_chat");
                                 ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
                                 ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
                             }
-                            self.chat.open = true; }
-                        if ui.add(workspace_ui::capsule("Save", false)).on_hover_text("Ctrl+S").clicked() {
-                            self.save_project();
+                            self.chat.open = true;
                         }
-                        crate::workspace_ui::menu_button(ui, "View", |ui| {
-                            if ui.checkbox(&mut self.lite_mode, "Lite preview").changed() { self.modified(ctx); }
-                            ui.checkbox(&mut self.ambient_motion, "Ambient animation");
-                            ui.checkbox(&mut self.reduce_motion, "Reduce interface motion");
-                            if ui.checkbox(&mut self.show_inspector, "Show inspector").changed() { self.focus_preview = false; }
-                            if crate::workspace_ui::button(ui, "Keyboard shortcuts").clicked() { self.show_keys = true; ui.close(); }
-                            if crate::workspace_ui::button(ui, if self.fullscreen { "Exit fullscreen" } else { "Fullscreen" }).clicked() {
-                                self.set_fullscreen(ctx,!self.fullscreen,false);
-                                ui.close();
-                            }
-                        });
-                        let search = if ctx.content_rect().width() >= 1000.0 { "Quick Command  Ctrl K" } else { "Ctrl+K" };
-                        if ui.add(workspace_ui::capsule(search, false)).on_hover_text("Search actions (Ctrl+K)").clicked() {
+                        let search = if ctx.content_rect().width() >= 1000.0 { "Search actions   Ctrl K" } else { "Ctrl K" };
+                        if ui.add(workspace_ui::capsule(search, false)).on_hover_text("Quick Command (Ctrl+K)").clicked() {
                             self.action_query.clear();
                             self.action_index = 0;
                             self.show_actions = true;
                         }
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(dirty).size(11.0).color(TEXT_DIM));
                     });
                 });
             });
-        egui::TopBottomPanel::top("workflow_navigation").resizable(false)
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(10, 5)))
-            .show(ctx, |ui| self.workflow_navigation(ui));
     }
 
-    fn workflow_navigation(&mut self, ui: &mut egui::Ui) {
-        let current = STEPS.iter().position(|(step, _)| *step == self.inspector.step())
-            .expect("every inspector belongs to a workflow step");
-        ui.horizontal(|ui| {
-            if ui.available_width() >= 960.0 {
-                for (index, (step, label)) in STEPS.into_iter().enumerate() {
-                    if ui.add(workspace_ui::option_button(index == current, label)).clicked() && index != current {
+    /// Classic desktop menu bar: every command is reachable from here, so the
+    /// docks can stay focused on their own tools.
+    fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let menu = |ui: &mut egui::Ui, label: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+            let button = egui::Button::new(RichText::new(label).size(12.5)).frame(false).min_size(egui::vec2(0.0, 24.0));
+            ui.add_space(2.0);
+            egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                ui.set_min_width(220.0);
+                add(ui);
+            });
+        };
+        menu(ui, "File", &mut |ui| {
+            ui.label(RichText::new("Project name").size(11.0).color(TEXT_DIM));
+            if ui.text_edit_singleline(&mut self.project.name).changed() {
+                self.history.changed(&self.project, true);
+            }
+            ui.separator();
+            self.project_menu(ui, ctx);
+            ui.separator();
+            if workspace_ui::menu_item(ui, "Import media…", "").clicked() { self.open_primary_video(ctx); ui.close(); }
+            if workspace_ui::menu_item(ui, "Deliver / Export…", "").clicked() { self.open_inspector(Inspector::Export); ui.close(); }
+            ui.separator();
+            if workspace_ui::menu_item(ui, "Quit", "Alt F4").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+        });
+        menu(ui, "Edit", &mut |ui| {
+            if ui.add_enabled(self.history.can_undo(), workspace_ui::menu_entry("Undo", "Ctrl Z")).clicked() { self.undo(ctx, false); ui.close(); }
+            if ui.add_enabled(self.history.can_redo(), workspace_ui::menu_entry("Redo", "Ctrl Y")).clicked() { self.undo(ctx, true); ui.close(); }
+            ui.separator();
+            if ui.add_enabled(self.project.full_duration() > 0.0, workspace_ui::menu_entry("Split at playhead", "S")).clicked() {
+                self.split_at_playhead(ctx); ui.close();
+            }
+            if ui.add_enabled(!self.project.lyrics.is_empty(), workspace_ui::menu_entry("Select all lyrics", "Ctrl A")).clicked() {
+                self.lyric_filter = 0;
+                self.select_visible_lyrics();
+                self.open_inspector(Inspector::Lyrics);
+                ui.close();
+            }
+            ui.separator();
+            if workspace_ui::menu_item(ui, "Search actions…", "Ctrl K").clicked() {
+                self.action_query.clear(); self.action_index = 0; self.show_actions = true; ui.close();
+            }
+        });
+        menu(ui, "View", &mut |ui| {
+            if ui.checkbox(&mut self.show_inspector, "Inspector").changed() { self.focus_preview = false; }
+            if self.inspector == Inspector::Edit {
+                let mut visible = self.edit_media_bin_visible(ctx);
+                if ui.checkbox(&mut visible, "Media pool").changed() { self.edit_media_bin = Some(visible); }
+            }
+            if workspace_ui::menu_item(ui, if self.focus_preview { "Exit viewer focus" } else { "Focus viewer" }, "Alt P").clicked() {
+                self.focus_preview = !self.focus_preview; ui.close();
+            }
+            if workspace_ui::menu_item(ui, if self.fullscreen { "Exit fullscreen" } else { "Fullscreen" }, "F11").clicked() {
+                self.set_fullscreen(ctx, !self.fullscreen, false); ui.close();
+            }
+            ui.separator();
+            if ui.checkbox(&mut self.lite_mode, "Lite preview").changed() { self.modified(ctx); }
+            ui.checkbox(&mut self.ambient_motion, "Ambient animation");
+            ui.checkbox(&mut self.reduce_motion, "Reduce interface motion");
+        });
+        menu(ui, "Playback", &mut |ui| {
+            let loaded = self.project.full_duration() > 0.0;
+            let label = if self.playing { "Pause" } else { "Play" };
+            if ui.add_enabled(loaded, workspace_ui::menu_entry(label, "Space")).clicked() { self.toggle_playback(ctx); ui.close(); }
+            if ui.add_enabled(loaded, workspace_ui::menu_entry("Go to start", "Home")).clicked() { self.seek(ctx, 0.0); ui.close(); }
+            if ui.add_enabled(loaded, workspace_ui::menu_entry("Go to end", "End")).clicked() {
+                self.seek(ctx, self.project.duration()); ui.close();
+            }
+            if ui.add_enabled(loaded, workspace_ui::menu_entry("Back 1 second", "Shift ←")).clicked() { self.seek(ctx, self.playhead - 1.0); ui.close(); }
+            if ui.add_enabled(loaded, workspace_ui::menu_entry("Forward 1 second", "Shift →")).clicked() { self.seek(ctx, self.playhead + 1.0); ui.close(); }
+        });
+        menu(ui, "Workspace", &mut |ui| {
+            for (step, label) in PAGES {
+                let current = self.inspector.step() == step;
+                if ui.add(egui::Button::selectable(current, label)).clicked() { self.open_inspector(step); ui.close(); }
+            }
+        });
+        menu(ui, "Help", &mut |ui| {
+            if workspace_ui::menu_item(ui, "Keyboard shortcuts", "?").clicked() { self.show_keys = true; ui.close(); }
+            if workspace_ui::menu_item(ui, "Autosaves…", "").clicked() { self.recoveries.open(ctx); ui.close(); }
+            ui.separator();
+            ui.label(RichText::new("Sl-Envy Studio 0.9.0").size(11.0).color(TEXT_DIM));
+        });
+    }
+
+    /// Page switcher docked along the bottom edge. Each page reshapes the
+    /// workspace around one stage of the edit.
+    fn page_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("page_bar").resizable(false).exact_height(44.0)
+            .frame(egui::Frame::new().fill(HEADER))
+            .show(ctx, |ui| {
+                let bar = ui.max_rect();
+                ui.painter().hline(bar.x_range(), bar.top() + 0.5, (1.0, SEAM));
+                let tab_width = 78.0;
+                let total = tab_width * PAGES.len() as f32;
+                let mut x = bar.center().x - total / 2.0;
+                for (step, label) in PAGES {
+                    let rect = egui::Rect::from_min_size(egui::pos2(x, bar.top() + 1.0), egui::vec2(tab_width, bar.height() - 1.0));
+                    let selected = self.inspector.step() == step;
+                    if workspace_ui::page_tab(ui, rect, label, selected).clicked() && !selected {
                         self.open_inspector(step);
                     }
+                    x += tab_width;
                 }
-            } else {
-                egui::ComboBox::from_id_salt("workflow_step").width(215.0)
-                    .selected_text(format!("Step {} of {} · {}", current + 1, STEPS.len(), STEPS[current].1))
-                    .show_ui(ui, |ui| {
-                    for (index, (step, label)) in STEPS.into_iter().enumerate() {
-                        if ui.add(workspace_ui::option_button(index == current, label)).clicked() {
-                            if index != current { self.open_inspector(step); }
-                            ui.close();
+                let left = egui::Rect::from_min_max(bar.min + egui::vec2(10.0, 0.0),
+                    egui::pos2(bar.center().x - total / 2.0 - 10.0, bar.bottom()));
+                if left.width() > 120.0 {
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(left)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+                    if self.inspector == Inspector::Edit {
+                        let visible = self.edit_media_bin_visible(ctx);
+                        if ui.add(workspace_ui::capsule("Media Pool", visible)).clicked() {
+                            self.edit_media_bin = Some(!visible);
                         }
                     }
-                });
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(current + 1 < STEPS.len(), workspace_ui::primary("Next")).clicked() {
-                    self.open_inspector(STEPS[current + 1].0);
-                }
-                if ui.add_enabled(current > 0, workspace_ui::action("Back")).clicked() {
-                    self.open_inspector(STEPS[current - 1].0);
-                }
-                if self.inspector == Inspector::Edit {
-                    let visible = self.edit_media_bin_visible(ui.ctx());
-                    if ui.add(workspace_ui::option_button(visible, "Media Bin")).clicked() {
-                        self.edit_media_bin = Some(!visible);
+                    if ui.add(workspace_ui::capsule("Inspector", self.show_inspector)).clicked() {
+                        self.show_inspector = !self.show_inspector;
+                        self.focus_preview = false;
                     }
                 }
-                let status = self.history.save_status(self.input_project.is_some());
-                ui.add(egui::Label::new(RichText::new(status).small()).truncate());
+                let right = egui::Rect::from_min_max(egui::pos2(bar.center().x + total / 2.0 + 10.0, bar.top()),
+                    bar.max - egui::vec2(12.0, 0.0));
+                if right.width() > 140.0 {
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(right)
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)));
+                    let summary = if self.project.full_duration() > 0.0 {
+                        format!("{}×{}  ·  {:.2} fps  ·  {}", self.project.export_width, self.project.export_height,
+                            self.project.fps, srt::short_timecode(self.project.duration()))
+                    } else { "No media".into() };
+                    ui.label(RichText::new(summary).size(11.0).color(TEXT_DIM));
+                }
             });
-        });
     }
 
     fn open_inspector(&mut self, tab: Inspector) {
@@ -1162,7 +1266,7 @@ impl NativeEditor {
             ui.spacing_mut().interact_size.y = 24.0;
             ui.spacing_mut().item_spacing.y = 2.0;
         }
-        ui.label(RichText::new("Media Bin").size(15.0).strong());
+        workspace_ui::panel_header(ui, "Media Pool", |_| {});
         ui.horizontal_wrapped(|ui| {
             if ui.add(workspace_ui::primary("Open video").min_size(egui::vec2(82.0, 28.0))).clicked() { self.open_primary_video(ctx); }
             crate::workspace_ui::menu_button(ui, "Add", |ui| {
@@ -1293,15 +1397,15 @@ impl NativeEditor {
             self.chat.work_regions[1] = Some(ui.max_rect());
             let title = STEPS.iter().find(|(step, _)| *step == self.inspector.step())
                 .map(|(_, name)| *name).expect("workflow step title");
-            ui.horizontal(|ui| {
-                ui.heading(title);
+            let title = format!("Inspector  ·  {title}");
+            workspace_ui::panel_header(ui, &title, |ui| {
                 if self.inspector == Inspector::Lyrics && self.lyric_selection.active.is_some() {
-                    if workspace_ui::small_button(ui, "Style").clicked() {
-                        self.open_inspector(Inspector::Style);
-                        ctx.request_repaint();
-                    }
                     if workspace_ui::small_button(ui, "Animate").clicked() {
                         self.open_inspector(Inspector::Animate);
+                        ctx.request_repaint();
+                    }
+                    if workspace_ui::small_button(ui, "Style").clicked() {
+                        self.open_inspector(Inspector::Style);
                         ctx.request_repaint();
                     }
                 }
@@ -1796,8 +1900,8 @@ impl NativeEditor {
             self.chat.work_regions[0] = Some(ui.max_rect());
             ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Timeline").strong());
-                if total==0.0 {ui.label(RichText::new("Add a video to start editing.").size(11.0).color(TEXT));}
+                ui.label(RichText::new("Timeline").size(12.0).strong());
+                if total==0.0 {ui.label(RichText::new("Add a video to start editing.").size(11.0).color(TEXT_DIM));}
                 else {
                     let (clips,lines)=(self.project.clips.len(),self.project.lyrics.len());
                     ui.label(RichText::new(format!("{clips} clip{} · {lines} lyric line{}",if clips==1{""}else{"s"},if lines==1{""}else{"s"})).size(11.0).color(TEXT));
@@ -2486,7 +2590,7 @@ impl eframe::App for NativeEditor {
         if self.show_keys { self.shortcuts_window(ctx); }
         if let Some(path)=self.library.show(ctx, self.wants_playback() || self.scrubbing || self.awaiting_still) {self.import_video_paths(ctx, vec![path]);}
         self.chat.work_regions = [None; 3];
-        if !self.fullscreen_preview { self.top_bar(ctx); }
+        if !self.fullscreen_preview { self.top_bar(ctx); self.page_bar(ctx); }
         if !self.focus_preview && !self.fullscreen_preview {
             if self.inspector.has_timeline() { self.timeline(ctx); }
             else { self.timeline_wave.pause(); }
@@ -2517,7 +2621,7 @@ impl eframe::App for NativeEditor {
     }
 }
 
-const WINDOW_TITLE: &str = "Sl-Envy - Native Rust Alpha 0.8.6";
+const WINDOW_TITLE: &str = "Sl-Envy Studio 0.9.0";
 
 #[cfg(windows)]
 fn soften_window_frame() {
