@@ -96,19 +96,19 @@ impl NativeEditor {
     pub(super) fn timeline_context_menu(&self, ui: &mut egui::Ui, item: Item, at: f64) -> Option<Action> {
         let mut action = None;
         let (start, end) = item.times(&self.project);
-        if crate::workspace_ui::button(ui, "Edit settings").clicked() { action = Some(Action::Edit); }
+        if ui.add(crate::workspace_ui::menu_entry("Edit settings", "Enter")).clicked() { action = Some(Action::Edit); }
         let margin = if let Item::Clip(i) = item { 0.08 / self.project.clips[i].effective_speed() } else { 0.08 };
         let split = matches!(item, Item::Clip(_) | Item::Audio(_) | Item::Cinema(_))
             && at > start + margin && at < end - margin;
-        if ui.add_enabled(split, crate::workspace_ui::action("Split here")).clicked() { action = Some(Action::Split); }
+        if ui.add_enabled(split, crate::workspace_ui::menu_entry("Split here", "S")).clicked() { action = Some(Action::Split); }
         if matches!(item, Item::Clip(_)) {
-            if crate::workspace_ui::button(ui, "Copy").clicked() { action = Some(Action::Copy); }
-            if ui.add_enabled(self.copied_clip.is_some(), crate::workspace_ui::action("Paste at playhead")).clicked() {
+            if ui.add(crate::workspace_ui::menu_entry("Copy", "")).clicked() { action = Some(Action::Copy); }
+            if ui.add_enabled(self.copied_clip.is_some(), crate::workspace_ui::menu_entry("Paste at playhead", "")).clicked() {
                 action = Some(Action::Paste);
             }
         }
         if matches!(item, Item::Clip(_) | Item::Audio(_) | Item::Cinema(_))
-            && crate::workspace_ui::button(ui, "Duplicate").clicked() { action = Some(Action::Duplicate); }
+            && ui.add(crate::workspace_ui::menu_entry("Duplicate", "")).clicked() { action = Some(Action::Duplicate); }
         ui.separator();
         let muted = match item {
             Item::Clip(i) => Some(self.project.clips[i].muted),
@@ -116,23 +116,23 @@ impl NativeEditor {
             _ => None,
         };
         if let Some(muted) = muted {
-            if crate::workspace_ui::button(ui, if muted { "Unmute" } else { "Mute" }).clicked() { action = Some(Action::Mute); }
+            if ui.add(crate::workspace_ui::menu_entry(if muted { "Unmute" } else { "Mute" }, "")).clicked() { action = Some(Action::Mute); }
         }
         if let Item::Clip(i) = item {
             let clip = &self.project.clips[i];
-            if ui.add_enabled(clip.has_audio && !clip.muted, crate::workspace_ui::action("Detach audio")).clicked() {
+            if ui.add_enabled(clip.has_audio && !clip.muted, crate::workspace_ui::menu_entry("Detach audio", "")).clicked() {
                 action = Some(Action::Detach);
             }
-            if ui.add_enabled(clip.track > 0, crate::workspace_ui::action("Move to higher video track")).clicked() {
+            if ui.add_enabled(clip.track > 0, crate::workspace_ui::menu_entry("Move to higher video track", "")).clicked() {
                 action = Some(Action::Raise);
             }
-            if ui.add_enabled(clip.track < 7, crate::workspace_ui::action("Move to lower video track")).clicked() {
+            if ui.add_enabled(clip.track < 7, crate::workspace_ui::menu_entry("Move to lower video track", "")).clicked() {
                 action = Some(Action::Lower);
             }
         }
         ui.separator();
         let locked = matches!(item, Item::Lyric(_)) && self.project.lock_lyrics;
-        if ui.add_enabled(!locked, crate::workspace_ui::action(egui::RichText::new("Delete").color(egui::Color32::LIGHT_RED))).clicked() {
+        if ui.add_enabled(!locked, egui::Button::new(egui::RichText::new("Delete").color(egui::Color32::from_rgb(240, 120, 110)))).clicked() {
             action = Some(Action::Delete);
         }
         if action.is_some() { ui.close(); }

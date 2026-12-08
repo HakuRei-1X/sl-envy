@@ -105,6 +105,132 @@ fn page_glyph(painter: &egui::Painter, r: egui::Rect, label: &str, ink: Color32)
     }
 }
 
+pub const TRACK_HEADER_WIDTH: f32 = 132.0;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum TrackGlyph { Eye, Speaker, Lock }
+
+/// One row of the timeline's track-header column. `top`/`bottom` are offsets
+/// from the top of the track area; toggles carry an id the caller maps back
+/// to a project flag, and `on` means hidden / muted / locked.
+pub struct TrackHeader {
+    pub code: String,
+    pub name: String,
+    pub top: f32,
+    pub bottom: f32,
+    pub color: Color32,
+    pub toggles: Vec<(TrackGlyph, bool, usize)>,
+}
+
+impl TrackHeader {
+    pub fn new(code: &str, name: &str, top: f32, bottom: f32, color: Color32) -> Self {
+        Self { code: code.into(), name: name.into(), top, bottom, color, toggles: Vec::new() }
+    }
+    pub fn toggle(mut self, glyph: TrackGlyph, on: bool, id: usize) -> Self {
+        self.toggles.push((glyph, on, id));
+        self
+    }
+}
+
+/// Paints the header column plus faint lane bands across the track area, and
+/// returns the ids of toggles clicked this frame.
+pub fn track_headers(ui: &mut egui::Ui, column: egui::Rect, lanes: egui::Rect, headers: &[TrackHeader]) -> Vec<usize> {
+    let mut clicked = Vec::new();
+    let painter = ui.painter_at(column.union(lanes));
+    painter.rect_filled(column, 0, HEADER);
+    // Ruler corner.
+    let corner = egui::Rect::from_min_max(column.min, egui::pos2(column.right(), column.top() + 18.0));
+    painter.rect_filled(corner, 0, PANEL);
+    painter.text(corner.left_center() + egui::vec2(8.0, 0.0), egui::Align2::LEFT_CENTER, "TIMECODE",
+        egui::FontId::proportional(9.5), TEXT_DIM);
+    for (row, header) in headers.iter().enumerate() {
+        let band = egui::Rect::from_min_max(egui::pos2(column.left(), column.top() + header.top),
+            egui::pos2(column.right(), column.top() + header.bottom));
+        if band.height() < 6.0 { continue; }
+        let lane = egui::Rect::from_x_y_ranges(lanes.x_range(), band.y_range());
+        if row % 2 == 1 { painter.rect_filled(lane, 0, Color32::from_white_alpha(4)); }
+        painter.hline(lane.x_range(), band.bottom() - 0.5, (1.0, Color32::from_black_alpha(90)));
+        painter.hline(band.x_range(), band.bottom() - 0.5, (1.0, SEAM));
+        painter.rect_filled(egui::Rect::from_min_max(band.min, egui::pos2(band.left() + 3.0, band.bottom() - 1.0)), 0, header.color);
+        let y = band.top() + (band.height().min(40.0)) / 2.0;
+        painter.text(egui::pos2(band.left() + 10.0, y), egui::Align2::LEFT_CENTER, &header.code,
+            egui::FontId::monospace(10.5), header.color);
+        let name_left = band.left() + 34.0;
+        let name_right = band.right() - 6.0 - header.toggles.len() as f32 * 21.0;
+        if name_right - name_left > 14.0 {
+            let mut job = egui::text::LayoutJob::simple(header.name.clone(), egui::FontId::proportional(11.5), TEXT, name_right - name_left);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = painter.layout_job(job);
+            painter.galley(egui::pos2(name_left, y - galley.size().y / 2.0), galley, TEXT);
+        }
+        let mut x = band.right() - 6.0;
+        for &(glyph, on, id) in header.toggles.iter().rev() {
+            let rect = egui::Rect::from_center_size(egui::pos2(x - 9.0, y), egui::vec2(19.0, 19.0));
+            x -= 21.0;
+            let response = ui.interact(rect, ui.id().with(("track_toggle", id)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(match (glyph, on) {
+                    (TrackGlyph::Eye, true) => "Show track", (TrackGlyph::Eye, false) => "Hide track",
+                    (TrackGlyph::Speaker, true) => "Unmute track", (TrackGlyph::Speaker, false) => "Mute track",
+                    (TrackGlyph::Lock, true) => "Unlock track", (TrackGlyph::Lock, false) => "Lock track",
+                });
+            let active = match glyph { TrackGlyph::Lock => ACCENT, _ => Color32::from_rgb(232, 150, 70) };
+            let fill = if on { active.gamma_multiply(0.22) } else if response.hovered() { Color32::from_white_alpha(14) } else { Color32::TRANSPARENT };
+            painter.rect_filled(rect, 3, fill);
+            let ink = if on { active } else if response.hovered() { TEXT } else { TEXT_DIM };
+            track_glyph(&painter, rect.shrink(4.0), glyph, on, ink);
+            if response.clicked() { clicked.push(id); }
+        }
+    }
+    painter.vline(column.right() - 0.5, column.y_range(), (1.0, SEAM));
+    clicked
+}
+
+fn track_glyph(painter: &egui::Painter, r: egui::Rect, glyph: TrackGlyph, on: bool, ink: Color32) {
+    let s = egui::Stroke::new(1.3_f32, ink);
+    let c = r.center();
+    match glyph {
+        TrackGlyph::Eye => {
+            let pts: Vec<_> = (0..=16).map(|i| {
+                let a = i as f32 / 16.0 * std::f32::consts::TAU;
+                c + egui::vec2(a.cos() * r.width() / 2.0, a.sin() * r.height() * 0.3)
+            }).collect();
+            painter.add(egui::Shape::closed_line(pts, s));
+            painter.circle_filled(c, 1.8, ink);
+            if on { painter.line_segment([r.left_bottom(), r.right_top()], s); }
+        }
+        TrackGlyph::Speaker => {
+            painter.add(egui::Shape::convex_polygon(vec![
+                egui::pos2(r.left(), c.y - 2.0), egui::pos2(r.left() + 3.0, c.y - 2.0), egui::pos2(r.left() + 6.5, r.top() + 0.5),
+                egui::pos2(r.left() + 6.5, r.bottom() - 0.5), egui::pos2(r.left() + 3.0, c.y + 2.0), egui::pos2(r.left(), c.y + 2.0)],
+                ink, egui::Stroke::NONE));
+            if on {
+                painter.line_segment([egui::pos2(r.right() - 4.5, c.y - 2.5), egui::pos2(r.right(), c.y + 2.5)], s);
+                painter.line_segment([egui::pos2(r.right(), c.y - 2.5), egui::pos2(r.right() - 4.5, c.y + 2.5)], s);
+            } else {
+                for radius in [3.0, 5.5] {
+                    let pts: Vec<_> = (-3..=3).map(|i| {
+                        let a = i as f32 * 0.22;
+                        egui::pos2(r.left() + 6.0 + a.cos() * radius, c.y + a.sin() * radius)
+                    }).collect();
+                    painter.add(egui::Shape::line(pts, s));
+                }
+            }
+        }
+        TrackGlyph::Lock => {
+            let body = egui::Rect::from_min_max(egui::pos2(r.left() + 1.0, c.y - 0.5), egui::pos2(r.right() - 1.0, r.bottom()));
+            painter.rect_filled(body, 1, ink);
+            let lift = if on { 0.0 } else { 2.5 };
+            let pts: Vec<_> = (0..=10).map(|i| {
+                let a = std::f32::consts::PI * (1.0 + i as f32 / 10.0);
+                egui::pos2(c.x + a.cos() * 3.2 + if on { 0.0 } else { 1.5 }, c.y - 1.0 - lift + a.sin() * 3.6)
+            }).collect();
+            painter.add(egui::Shape::line(pts, s));
+        }
+    }
+}
+
 /// Slim title strip across the top of a dock. Returns the strip's inner Ui so
 /// callers can place compact tools on the right.
 pub fn panel_header<R>(ui: &mut egui::Ui, title: &str,
@@ -316,7 +442,7 @@ pub fn timeline_label(painter: &egui::Painter, rect: egui::Rect, label: &str) {
 }
 
 pub fn timeline_outline(painter: &egui::Painter, rect: egui::Rect, color: Color32, active: bool) {
-    let ink = if active { Color32::WHITE }
+    let ink = if active { ACCENT }
         else { color.lerp_to_gamma(Color32::WHITE, 0.34) };
     if rect.width() <= 3.0 {
         painter.vline(rect.center().x, rect.y_range(), (rect.width(), ink));

@@ -72,7 +72,7 @@ impl NativeEditor {
             ui.heading("Keyboard shortcuts");
             egui::Grid::new("key_table").spacing([26.0,7.0]).show(ui,|ui|{
                 for (key,label) in [("Space","Play / pause"),("← / →","Seek 0.1 seconds"),("Shift + ← / →","Seek one second"),
-                    ("Home / End","Jump to start / end"),("S","Split at playhead"),("+ / − / 0","Zoom in / out / fit"),
+                    ("Home / End","Jump to start / end"),("J / K / L","Back 1 s / stop / play"),(", / .","Step one frame"),("S","Split at playhead"),("+ / − / 0","Zoom in / out / fit"),
                     ("F11","Toggle fullscreen"),("Esc","Exit fullscreen"),
                     ("Ctrl + S","Save project"),("Ctrl + Z / Y","Undo / redo"),("Ctrl + K","Search actions"),("Alt + P","Focus preview"),("?","Keyboard shortcuts")] {
                     ui.monospace(key);ui.label(label);ui.end_row();

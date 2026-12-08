@@ -1983,7 +1983,7 @@ impl NativeEditor {
             }
             ui.separator();
             self.filmstrips.update(ctx,&self.project.clips);
-            let (active_color, overview_seek) = ui.horizontal(|ui|{ui.label(RichText::new("Overview").size(11.0));self.timeline_view.overview(ui,(self.playhead / total).clamp(0.0, 1.0),&self.project,&self.filmstrips,self.frame.as_ref())}).inner;
+            let (active_color, overview_seek) = ui.horizontal(|ui|{ui.label(RichText::new("Overview").size(11.0).color(TEXT_DIM));self.timeline_view.overview(ui,(self.playhead / total).clamp(0.0, 1.0),&self.project,&self.filmstrips,self.frame.as_ref())}).inner;
             if let Some((fraction, dragging)) = overview_seek {
                 if dragging { self.scrub(ctx, fraction * total); }
                 else { self.seek(ctx, fraction * total); }
@@ -2030,35 +2030,69 @@ impl NativeEditor {
             let (row_rect, _) = ui.allocate_exact_size(
                 egui::vec2(ui.available_width(), track_area_height), egui::Sense::click_and_drag());
             let mut visible=row_rect;
-            visible.min.x+=82.0;
+            visible.min.x+=workspace_ui::TRACK_HEADER_WIDTH;
             let response=ui.interact(visible,ui.id().with("timeline_scrub"),egui::Sense::click_and_drag());
             let rect = self.timeline_view.canvas(ui,visible,fraction,self.playing);
             let painter = ui.painter_at(visible);
             painter.rect_filled(visible, 4.0, BG);
             viewport::graph_texture(&painter,rect,visible,duration,&self.project,&self.filmstrips,active_color);
-            self.timeline_wave.paint_with_opacity(&ui.painter_at(row_rect), row_rect, animate_facets, 0.16);
-            let labels=ui.painter_at(row_rect);
-            let column = egui::Rect::from_min_max(row_rect.min, egui::pos2(visible.left(), row_rect.bottom()));
-            labels.rect_filled(column, 2, Color32::from_black_alpha(125));
-            labels.vline(column.right(), column.y_range(), (1.0, BORDER));
-            labels.hline(column.x_range(), column.top() + 18.0, (1.0, BORDER));
-            let label=|y:f32,text:&str| workspace_ui::timeline_label(&labels,
-                egui::Rect::from_center_size(egui::pos2(column.center().x,row_rect.top()+y),
-                    egui::vec2(column.width(),22.0)),text);
-            label(7.0,"Time");
-            if video_height > 0.0 { label(42.0, if !self.project.show_video {"Video (hidden)"} else if self.project.mute_video {"Video (muted)"} else {"Video"}); }
+            self.timeline_wave.paint_with_opacity(&ui.painter_at(row_rect), row_rect, animate_facets, 0.05);
+            // Track headers: name, colour chip and per-track visibility / mute / lock toggles.
+            use workspace_ui::{TrackGlyph, TrackHeader};
+            let mut headers: Vec<TrackHeader> = Vec::new();
+            let video_color = Color32::from_rgb(86, 140, 220);
+            let audio_color = Color32::from_rgb(70, 200, 140);
+            let lyric_color = Color32::from_rgb(222, 178, 72);
+            let fx_color = Color32::from_rgb(170, 120, 220);
+            if video_height > 0.0 {
+                headers.push(TrackHeader::new("V1", "Video", 20.0, audio_top, video_color)
+                    .toggle(TrackGlyph::Eye, !self.project.show_video, 0)
+                    .toggle(TrackGlyph::Speaker, self.project.mute_video, 1));
+            }
             for (i, track) in self.project.audio_tracks.iter().enumerate() {
-                let state = if !self.project.show_audio { " hidden" } else if self.project.mute_audio || track.muted { " muted" } else { "" };
-                label(audio_top + 8.0 + i as f32 * self.audio_lane_height, &format!("Audio {}{state}", i + 1));
+                let top = audio_top + i as f32 * self.audio_lane_height;
+                headers.push(TrackHeader::new(&format!("A{}", i + 1), &track.name, top, top + self.audio_lane_height, audio_color)
+                    .toggle(TrackGlyph::Speaker, track.muted, 100 + i));
             }
-            if self.project.song.is_some() { label(music_top + 9.0, if !self.project.show_audio { "Music hidden" } else if self.project.mute_audio { "Music muted" } else { "Music" }); }
-            label(lyrics_top + 9.0, if self.project.show_lyrics {"Lyrics"} else {"Lyrics (hidden)"});
-            if !self.project.images.is_empty() { label(overlays_top + 8.0, if self.project.show_images {"Overlays"} else {"Images hidden"}); }
+            if self.project.song.is_some() {
+                headers.push(TrackHeader::new("M", "Music", music_top, music_top + 40.0, audio_color)
+                    .toggle(TrackGlyph::Eye, !self.project.show_audio, 2)
+                    .toggle(TrackGlyph::Speaker, self.project.mute_audio, 3));
+            }
+            headers.push(TrackHeader::new("L", "Lyrics", lyrics_top, overlays_top, lyric_color)
+                .toggle(TrackGlyph::Eye, !self.project.show_lyrics, 4)
+                .toggle(TrackGlyph::Lock, self.project.lock_lyrics, 5));
+            if !self.project.images.is_empty() {
+                headers.push(TrackHeader::new("O", "Overlays", overlays_top, cinema_top, fx_color)
+                    .toggle(TrackGlyph::Eye, !self.project.show_images, 6));
+            }
             for (row, (i, _)) in cinema.iter().enumerate() {
-                label(cinema_top + 9.0 + row as f32 * 40.0, &format!("Cinema {}", i + 1));
+                let top = cinema_top + row as f32 * 40.0;
+                headers.push(TrackHeader::new("C", &format!("Cinema {}", i + 1), top, top + 40.0, fx_color));
             }
-            if !self.project.slows.is_empty() { label(slow_top + 8.0, "Slow motion"); }
-            if !self.project.adjustments.is_empty() { label(adjustment_top + 8.0, if self.project.show_adjustments {"Adjustments"} else {"Adjust hidden"}); }
+            if !self.project.slows.is_empty() {
+                headers.push(TrackHeader::new("S", "Slow motion", slow_top, adjustment_top, fx_color));
+            }
+            if !self.project.adjustments.is_empty() {
+                headers.push(TrackHeader::new("FX", "Adjustments", adjustment_top, rows_height, fx_color)
+                    .toggle(TrackGlyph::Eye, !self.project.show_adjustments, 7));
+            }
+            let column = egui::Rect::from_min_max(row_rect.min, egui::pos2(visible.left(), row_rect.bottom()));
+            for toggle in workspace_ui::track_headers(ui, column, visible, &headers) {
+                match toggle {
+                    0 => self.project.show_video = !self.project.show_video,
+                    1 => self.project.mute_video = !self.project.mute_video,
+                    2 => self.project.show_audio = !self.project.show_audio,
+                    3 => self.project.mute_audio = !self.project.mute_audio,
+                    4 => self.project.show_lyrics = !self.project.show_lyrics,
+                    5 => self.project.lock_lyrics = !self.project.lock_lyrics,
+                    6 => self.project.show_images = !self.project.show_images,
+                    7 => self.project.show_adjustments = !self.project.show_adjustments,
+                    n if n >= 100 => if let Some(track) = self.project.audio_tracks.get_mut(n - 100) { track.muted = !track.muted; },
+                    _ => continue,
+                }
+                self.modified(ctx);
+            }
 
             let grid = viewport::ruler(ui,rect,visible,duration);
             self.beat_marks().paint(ui, rect, visible, duration);
@@ -2187,8 +2221,8 @@ impl NativeEditor {
                 };
 
                 workspace_ui::timeline_item(&painter, r, &line.text,
-                    if index % 2 == 0 { Color32::from_gray(200) }
-                    else { Color32::from_gray(160) }, self.lyric_selection.contains(index));
+                    if index % 2 == 0 { Color32::from_rgb(222, 178, 72) }
+                    else { Color32::from_rgb(196, 150, 60) }, self.lyric_selection.contains(index));
                 for key in &line.keyframes {
                     let time = line.start + key.time;
                     if time < line.start || time > line.end { continue; }
@@ -2210,7 +2244,7 @@ impl NativeEditor {
                     &self.project, f64::from(rect.width()) / duration, track_pitch);
 
                     workspace_ui::timeline_item(&painter, r, &format!("IMG · {}",image.name),
-                        Color32::from_gray(190), self.selected_image == Some(index));
+                        Color32::from_rgb(170, 120, 220), self.selected_image == Some(index));
                     for key in &image.keyframes {
                         let keytime=image.start+key.time;
                         if keytime<start || keytime>end {continue;}
@@ -2232,7 +2266,7 @@ impl NativeEditor {
                     &self.project, f64::from(rect.width()) / duration, track_pitch);
 
                 workspace_ui::timeline_item(&painter, r, &format!("Cinematic bars {}", index+1),
-                    Color32::from_gray(150), self.selected_cinema == index && self.inspector == Inspector::Image);
+                    Color32::from_rgb(140, 110, 200), self.selected_cinema == index && self.inspector == Inspector::Image);
             }
             for (index,range) in self.project.slows.iter().enumerate() {
                 let x0 = rect.left() + rect.width() * (range.start / duration).clamp(0.0,1.0) as f32;
@@ -2246,7 +2280,7 @@ impl NativeEditor {
                     &self.project, f64::from(rect.width()) / duration, track_pitch);
 
                 workspace_ui::timeline_item(&painter, bar, &format!("Slow {:.2}×",range.speed),
-                    Color32::from_gray(120), false);
+                    Color32::from_rgb(110, 160, 220), false);
             }
             for (i,layer) in self.project.adjustments.iter().enumerate() {
                 let y=rect.top()+adjustment_top + adjustment_rows[i] as f32 * 40.0;
@@ -2258,7 +2292,7 @@ impl NativeEditor {
                     &self.project, f64::from(rect.width()) / duration, track_pitch);
 
                 workspace_ui::timeline_item(&painter, bar, "Adjustment",
-                    Color32::from_gray(180), false);
+                    Color32::from_rgb(200, 130, 200), false);
             }
             let mut fade_edits = Vec::new();
             let mut context_action = None;
@@ -2528,6 +2562,19 @@ impl eframe::App for NativeEditor {
                     }
                 });
         }
+        {
+            // Open a video or native project passed on the command line (also enables
+            // "Open with" from Explorer).
+            static OPENED_ARGS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !OPENED_ARGS.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).filter(|p| p.is_file()).collect();
+                if let Some(project) = paths.iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"))) {
+                    self.load_native(ctx, project.clone(), false);
+                } else if !paths.is_empty() {
+                    self.import_video_paths(ctx, paths);
+                }
+            }
+        }
         self.fullscreen_keys(ctx);
         if !self.show_actions && ctx.input(|i| i.modifiers.alt && !i.modifiers.command && i.key_pressed(egui::Key::P)) { self.focus_preview = !self.focus_preview; }
         if self.quick_lyric.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -2569,6 +2616,16 @@ impl eframe::App for NativeEditor {
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
                 self.seek(ctx, self.playhead + step);
             }
+            // Shuttle keys: J back, K stop, L play; comma/period step one frame.
+            let frame = 1.0 / self.project.fps.max(1.0);
+            if ctx.input(|i| i.key_pressed(egui::Key::K)) && self.wants_playback() { self.pause(); }
+            if ctx.input(|i| i.key_pressed(egui::Key::L)) && !self.wants_playback() { self.toggle_playback(ctx); }
+            if ctx.input(|i| i.key_pressed(egui::Key::J)) {
+                if self.wants_playback() { self.pause(); }
+                self.seek(ctx, (self.playhead - step * 10.0).max(0.0));
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::Comma)) { self.pause(); self.seek(ctx, (self.playhead - frame).max(0.0)); }
+            if ctx.input(|i| i.key_pressed(egui::Key::Period)) { self.pause(); self.seek(ctx, self.playhead + frame); }
             if ctx.input(|i| i.key_pressed(egui::Key::Home)) { self.seek(ctx, 0.0); }
             if ctx.input(|i| i.key_pressed(egui::Key::End)) {
                 self.seek(ctx, self.project.duration());
