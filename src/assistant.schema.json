@@ -1,0 +1,519 @@
+{
+  "type": "object",
+  "properties": {
+    "reply": {
+      "type": "string",
+      "maxLength": 280
+    },
+    "drafts": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "edits": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "caption_size"
+                    },
+                    "pixels": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "pixels"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "bold"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "uppercase"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "caption_text"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "split"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "seconds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "seconds"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "trim"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "start": {
+                      "type": "number"
+                    },
+                    "end": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "speed"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "factor": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "factor"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "mute_clip"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "format"
+                    },
+                    "portrait": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "portrait"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "transcribe"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "model": {
+                          "enum": [
+                            "tiny",
+                            "base",
+                            "small",
+                            "medium",
+                            "large-v3"
+                          ]
+                        },
+                        "language": {
+                          "type": "string",
+                          "maxLength": 4
+                        },
+                        "mode": {
+                          "enum": [
+                            "impact",
+                            "word",
+                            "line"
+                          ]
+                        },
+                        "lead": {
+                          "type": "number"
+                        },
+                        "align": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "italic"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "enabled"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "saturation"
+                    },
+                    "percent": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "percent"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "contrast"
+                    },
+                    "percent": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "percent"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "lyric_style"
+                    },
+                    "setting": {
+                      "enum": [
+                        "bold",
+                        "italic",
+                        "uppercase",
+                        "outline_enabled",
+                        "glow",
+                        "behind_subject",
+                        "white_panel",
+                        "caption_card",
+                        "white_text",
+                        "center",
+                        "reveal_out",
+                        "text_color",
+                        "outline_color",
+                        "glow_color",
+                        "panel_color",
+                        "size",
+                        "margin",
+                        "outline",
+                        "shadow",
+                        "glow_size",
+                        "text_blur",
+                        "panel_width_pct",
+                        "panel_height_pct",
+                        "card_padding_pct",
+                        "animation_seconds",
+                        "fade_ms",
+                        "reveal_span",
+                        "reveal_fade_ms",
+                        "text_opacity",
+                        "outline_opacity",
+                        "shadow_opacity",
+                        "glow_opacity",
+                        "letter_fill",
+                        "panel_opacity",
+                        "horizontal",
+                        "vertical",
+                        "layout",
+                        "animation",
+                        "reveal",
+                        "reveal_order",
+                        "font",
+                        "fill",
+                        "text_position_pct"
+                      ]
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "setting",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "add_lyric"
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 512
+                    },
+                    "start": {
+                      "type": "number"
+                    },
+                    "end": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "text",
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "lyric_timing"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "start": {
+                      "type": "number"
+                    },
+                    "end": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "line_style"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "setting": {
+                      "enum": [
+                        "bold",
+                        "italic",
+                        "uppercase",
+                        "outline_enabled",
+                        "glow",
+                        "behind_subject",
+                        "reveal_out",
+                        "text_color",
+                        "outline_color",
+                        "glow_color",
+                        "size",
+                        "margin",
+                        "outline",
+                        "glow_size",
+                        "animation_seconds",
+                        "fade_ms",
+                        "reveal_span",
+                        "reveal_fade_ms",
+                        "horizontal",
+                        "vertical",
+                        "layout",
+                        "animation",
+                        "reveal",
+                        "reveal_order",
+                        "font",
+                        "fill",
+                        "text_position_pct"
+                      ]
+                    },
+                    "value": {
+                      "type": "string",
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "setting",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "line_look"
+                    },
+                    "index": {
+                      "type": "integer"
+                    },
+                    "look": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "index",
+                    "look"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "lyric_batch"
+                    },
+                    "operation": {
+                      "enum": [
+                        "merge",
+                        "delete",
+                        "review"
+                      ]
+                    },
+                    "indices": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "operation",
+                    "indices"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "title",
+          "edits"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "reply",
+    "drafts"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SL-ENVY background previews</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700&display=swap">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--chip:#1A1A21;--line:#2A2A36;--fg:#9B9AA8;--on:#F4F2F8;--acc:#7C3AED;--ring:#A78BFA;--hint:#9B9AA8}
+
+
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;background:#101014;overflow:hidden}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:#101014;z-index:10}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#vig{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse 60% 35% at 50% 50%,rgba(16,16,20,.6),transparent 70%)}
+h1{position:fixed;inset:0;margin:0;display:grid;place-items:center;text-align:center;pointer-events:none;font:700 clamp(30px,8vw,96px)/1.05 "Inter","Segoe UI",system-ui,sans-serif;text-transform:uppercase;color:#F4F2F8;text-shadow:0 0 16px rgba(167,139,250,.6),0 0 44px rgba(124,58,237,.55);opacity:0;filter:blur(12px);letter-spacing:.3em}
+h1.on{opacity:1;filter:blur(0);letter-spacing:.12em;transition:opacity 2.5s ease var(--d,1.5s),filter 2.5s ease var(--d,1.5s),letter-spacing 2.5s ease var(--d,1.5s)}
+nav{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top,0px) + 12px) 12px 0;font:500 13px "Inter",system-ui,sans-serif}
+nav button{border:1px solid var(--line);border-radius:4px;padding:8px 14px;background:var(--chip);color:var(--fg);font:inherit;cursor:pointer}
+nav button:hover{color:var(--on)}
+nav button[aria-pressed=true]{color:var(--on);box-shadow:inset 0 -2px 0 var(--acc)}
+nav button:focus-visible,input:focus-visible{outline:1.5px solid var(--ring);outline-offset:0}
+#sl{width:min(260px,70vw);accent-color:#7C3AED}
+#hint{position:fixed;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);left:0;right:0;margin:0;padding:0 16px;text-align:center;font:12px "Inter",system-ui,sans-serif;color:var(--hint)}
+[hidden]{display:none!important}
+</style></head><body>
+<canvas id="cv"></canvas><div id="vig"></div><h1 id="ttl"></h1>
+<nav aria-label="Preview controls">
+<button data-m="0" aria-pressed="true">Interlocking bands</button>
+<button data-m="1" aria-pressed="false">Slanted waves</button>
+<button data-m="2" aria-pressed="false">Slow blender</button>
+<button id="fl" aria-pressed="false">Floor</button>
+<button id="sc" aria-pressed="false" hidden>Scrub morph (M)</button>
+<input id="sl" type="range" min="0" max="1" step=".001" value="0" hidden aria-label="Morph amount">
+</nav>
+<p id="hint"></p>
+<script>
+const CONFIG={title:"SL-ENVY",loop:60,tilt:-22,hue:45,delay:1.5,rows:7};
+const HINTS=["Bands slide in opposite directions, mesh like a zipper, then release (about 14 s a cycle).","Slanted waves travel diagonally, one wavelength about every 9 s.","Melts between bands and waves over a 60 s loop. Press M to scrub it by hand."];
+const FS=`precision highp float;
+uniform vec2 R;uniform float T,M,F,A,H,N;
+vec3 pal(float t){t=mod(t,5.);float i=floor(t),f=fract(t);f=f*f*(3.-2.*f);
+vec3 a=vec3(.486,.227,.929),b=vec3(.655,.545,.98),c=vec3(.929,.878,1.),d=vec3(.353,0.,.776),e=vec3(.31,.192,.612);
+vec3 x=i<1.?a:i<2.?b:i<3.?c:i<4.?d:e;
+vec3 y=i<1.?b:i<2.?c:i<3.?d:i<4.?e:a;
+return mix(x,y,f);}
+vec3 L(vec2 q,float t,float soft,float rows,float off){
+ rows*=mix(1.,1.8,M);
+ float yy=q.y*rows+M*.2*sin(q.x*2.4-t*.17+q.y*1.1);
+ float i0=floor(yy+.5);
+ vec3 c=vec3(0.);
+ for(int j=-2;j<=2;j++){
+  float i=i0+float(j);
+  float dir=mix(mod(i,2.)*2.-1.,1.,M);
+  float ph=mix(.25*sin(t*.449),t*.111,M);
+  float u=q.x*mix(1.3,2.5,M)+dir*ph+M*(i*.17+.12*sin(q.y*3.+t*.2));
+  float s=mix(abs(fract(u)-.5)*4.-1.,sin(6.2832*u),M);
+  float amp=mix(.5,.26*(.85+.15*sin(t*.31)),M);
+  float d=yy-i-amp*s;
+  float e=abs(abs(d)-.4);
+  float h=i*.8+t*H+off;
+  vec3 col=mix(pal(h),pal(h+1.),clamp(d*1.2+.5,0.,1.));
+  float fill=(1.-smoothstep(.4-.05*soft,.4+.05*soft,abs(d)))*.2;
+  c+=col*(fill+exp(-e*5./soft)*.3+exp(-e*18./soft)*.45)+vec3(.957,.949,.973)*exp(-e*85./soft)*.3/soft;
+ }
+ return c;}
+void main(){
+ vec2 p=(gl_FragCoord.xy-.5*R)/R.y;
+ float fade=1.;
+ if(F>.5){float d=.15-p.y;
+  if(d<.012){gl_FragColor=vec4(.0627,.0627,.0784,1.);return;}
+  fade=smoothstep(0.,.32,d);
+  p=vec2(p.x/d,1./d+T*.45)*.42;}
+ float a=A;p=mat2(cos(a),sin(a),-sin(a),cos(a))*p;
+ vec3 c=L(p*.62+vec2(.4,.2),T*.5,3.,5.,2.5)*.5+L(p,T,1.,N,0.);
+ c=(1.-exp(-c*1.1))*fade;
+ vec2 s=gl_FragCoord.xy/R-.5;
+ gl_FragColor=vec4(vec3(.0627,.0627,.0784)+c*(1.-.35*dot(s,s)),1.);}`;
+const $=s=>document.querySelector(s),cv=$('#cv'),ttl=$('#ttl'),sl=$('#sl'),sc=$('#sc'),hint=$('#hint');
+ttl.textContent=CONFIG.title;ttl.style.setProperty('--d',CONFIG.delay+'s');
+const speed=matchMedia('(prefers-reduced-motion: reduce)').matches?.2:1;
+let mode=0,floor=0,scrub=false,t=0,m=0,last=performance.now(),dpr=1,draw;
+const gl=cv.getContext('webgl');
+function size(){dpr=Math.min(devicePixelRatio||1,2);cv.width=Math.round(innerWidth*dpr);cv.height=Math.round(innerHeight*dpr);if(gl)gl.viewport(0,0,cv.width,cv.height)}
+if(gl){
+ const mk=(ty,src)=>{const s=gl.createShader(ty);gl.shaderSource(s,src);gl.compileShader(s);return s};
+ const pr=gl.createProgram();
+ gl.attachShader(pr,mk(gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}'));
+ gl.attachShader(pr,mk(gl.FRAGMENT_SHADER,FS));gl.linkProgram(pr);gl.useProgram(pr);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ const l=gl.getAttribLocation(pr,'a');gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0);
+ const u={};['R','T','M','F','A','H','N'].forEach(n=>u[n]=gl.getUniformLocation(pr,n));
+ draw=()=>{gl.uniform2f(u.R,cv.width,cv.height);gl.uniform1f(u.T,t);gl.uniform1f(u.M,m);gl.uniform1f(u.F,floor);gl.uniform1f(u.A,CONFIG.tilt*Math.PI/180);gl.uniform1f(u.H,5/CONFIG.hue);gl.uniform1f(u.N,CONFIG.rows);gl.drawArrays(gl.TRIANGLES,0,3)};
+}else{
+ const x=cv.getContext('2d'),cols=['#7C3AED','#A78BFA','#EDE0FF','#5A00C6','#4F319C'];
+ draw=()=>{x.globalCompositeOperation='source-over';x.fillStyle='#101014';x.fillRect(0,0,cv.width,cv.height);x.globalCompositeOperation='lighter';x.lineWidth=3*dpr;
+  for(let k=0;k<7;k++){x.strokeStyle=cols[k%5];x.beginPath();
+   for(let i=0;i<=cv.width;i+=8*dpr){const y=cv.height*(.1+k*.1)+Math.sin(i/(180*dpr)+t*.7+k)*40*dpr+i*.25;i?x.lineTo(i,y):x.moveTo(i,y)}
+   x.stroke()}}
+}
+function replay(){ttl.classList.remove('on');void ttl.offsetWidth;ttl.classList.add('on')}
+function setMode(n){mode=n;
+ document.querySelectorAll('nav [data-m]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.m===mode));
+ sc.hidden=mode!==2;
+ if(mode!==2){scrub=false;sl.hidden=true;sc.setAttribute('aria-pressed','false')}
+ hint.textContent=HINTS[mode];replay()}
+function toggleScrub(){if(mode!==2)return;scrub=!scrub;sl.hidden=!scrub;sc.setAttribute('aria-pressed',scrub);if(scrub)sl.value=m}
+document.querySelectorAll('nav [data-m]').forEach(b=>b.onclick=()=>setMode(+b.dataset.m));
+$('#fl').onclick=e=>{floor=1-floor;e.currentTarget.setAttribute('aria-pressed',!!floor)};
+sc.onclick=toggleScrub;
+addEventListener('keydown',e=>{if(e.key==='m'||e.key==='M')toggleScrub()});
+addEventListener('resize',size);
+function frame(now){
+ const dt=Math.min((now-last)/1000,.1);last=now;t+=dt*speed;
+ const tgt=mode===0?0:mode===1?1:scrub?+sl.value:.5-.5*Math.cos(6.2832*t/CONFIG.loop);
+ m=(scrub&&mode===2)?tgt:m+(tgt-m)*Math.min(1,dt*2.5);
+ draw();requestAnimationFrame(frame)}
+size();setMode(0);requestAnimationFrame(frame);
+</script></body></html>

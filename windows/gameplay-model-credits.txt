@@ -1,0 +1,4 @@
+CLIPSeg by Timo Lueddecke and Alexander Ecker, CIDAS/clipseg-rd64-refined.
+Quantized ONNX conversion by Xenova at revision 924dc94f85f58739f353f94258b33bc47eae4862.
+Weights: https://huggingface.co/Xenova/clipseg-rd64-refined
+Model license: Apache License 2.0. ONNX Runtime 1.20.1 by Microsoft, MIT.
