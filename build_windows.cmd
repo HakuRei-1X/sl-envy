@@ -10,7 +10,7 @@ if errorlevel 1 (
 )
 echo.
 echo Checking the Rust project...
-cargo test --locked
+cargo test --workspace --locked
 if errorlevel 1 (
  echo TESTS FAILED. No release EXE was built.
  pause
