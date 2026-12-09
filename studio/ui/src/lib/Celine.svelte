@@ -1,23 +1,77 @@
 <script lang="ts">
-  // Céline's panel. In this preview she is not connected to the planner yet
-  // (that is phase 4), so a request plays the thinking look and says so.
-  type Message = { from: 'you' | 'celine'; text: string };
+  // Céline's panel: real chat through the engine's AI core. Drafts are
+  // previewed in the viewer and only change the project when kept.
+  import { onMount } from 'svelte';
+  import { askCeline, keepDraft, onCelineStep, previewDraft, type CelineDraft, type Update } from './api';
 
+  let { playhead, onkept, onundo, onpreview }: {
+    playhead: number;
+    onkept: (update: Update) => void;
+    onundo: () => void;
+    onpreview: () => void;
+  } = $props();
+
+  type Message = { from: 'you' | 'celine'; text: string; drafts?: CelineDraft[]; kept?: number | null; error?: boolean };
   let messages = $state<Message[]>([]);
   let thinking = $state(false);
+  let steps = $state<string[]>([]);
   let draft = $state('');
-  const chips = ['Cut to the beat', 'Karaoke captions', 'Teal & orange look'];
+  let previewing = $state<number | null>(null);
+  let body = $state<HTMLElement>();
+  const chips = ['Make the captions bold and bigger', 'Black and white look', 'What can you do?'];
 
-  function send(text: string) {
+  onMount(() => onCelineStep((text) => { if (thinking) steps.push(text); }));
+  $effect(() => { void messages.length; void steps.length; body?.scrollTo({ top: body.scrollHeight, behavior: 'smooth' }); });
+
+  const history = () => messages.filter((m) => !m.error).map((m) => `${m.from === 'you' ? 'You' : 'Envy'} · ${m.text}`);
+
+  async function send(text: string) {
     const request = text.trim();
     if (!request || thinking) return;
+    const past = history();
+    await stopPreview();
+    for (const m of messages) if (m.drafts && m.kept === undefined) m.kept = null; // older drafts expire
     messages.push({ from: 'you', text: request });
     draft = '';
     thinking = true;
-    setTimeout(() => {
+    steps = [];
+    try {
+      const answer = await askCeline(request, past, playhead);
+      messages.push({ from: 'celine', text: answer.reply || (answer.drafts.length ? 'Here are some drafts.' : 'I can help with editing and tools in this app.'), drafts: answer.drafts.length ? answer.drafts : undefined });
+    } catch (error) {
+      messages.push({ from: 'celine', text: String(error), error: true });
+    } finally {
       thinking = false;
-      messages.push({ from: 'celine', text: "I'm not connected in this preview yet. I join the new editor in phase 4, with the same planner as today." });
-    }, 2200);
+    }
+  }
+
+  async function preview(index: number) {
+    previewing = previewing === index ? null : index;
+    await previewDraft(previewing);
+    onpreview();
+  }
+
+  async function stopPreview() {
+    if (previewing === null) return;
+    previewing = null;
+    await previewDraft(null);
+    onpreview();
+  }
+
+  async function keep(message: Message, index: number) {
+    try {
+      previewing = null;
+      onkept(await keepDraft(index));
+      message.kept = index;
+    } catch (error) {
+      messages.push({ from: 'celine', text: String(error), error: true });
+    }
+  }
+
+  function undo(message: Message) {
+    onundo();
+    message.kept = null;
+    messages.push({ from: 'celine', text: 'Undone. Your edit is back the way it was.' });
   }
 </script>
 
@@ -33,18 +87,37 @@
       <strong>Céline</strong>
       <span class="status">{thinking ? 'Working' : 'Ready'}</span>
     </header>
-    <div class="body">
+    <div class="body" bind:this={body}>
       {#each messages as message, i (i)}
-        <div class="msg {message.from}">{message.text}</div>
+        <div class="msg {message.from}" class:error={message.error}>{message.text}</div>
+        {#if message.drafts}
+          {#each message.drafts as d, n (n)}
+            <div class="draft" class:on={previewing === n && message.kept === undefined}>
+              <strong>{d.title}</strong>
+              <ul>{#each d.lines as line}<li>{line}</li>{/each}</ul>
+              {#if message.kept === undefined}
+                <div class="acts">
+                  <button onclick={() => preview(n)}>{previewing === n ? 'Stop preview' : 'Preview'}</button>
+                  <button class="keep" onclick={() => keep(message, n)}>Keep</button>
+                </div>
+              {:else if message.kept === n}
+                <div class="acts"><span class="done">Kept</span><button onclick={() => undo(message)}>Undo</button></div>
+              {/if}
+            </div>
+          {/each}
+        {/if}
       {/each}
       {#if thinking}
         <div class="card">
           <div class="row">Thinking <i class="dot d1"></i><i class="dot d2"></i><i class="dot d3"></i></div>
+          {#each steps as text, n (n)}
+            <div class="step" class:live={n === steps.length - 1}><i></i>{text}</div>
+          {/each}
           <div class="shim" style:width="90%"></div>
           <div class="shim" style:width="64%"></div>
         </div>
       {:else if messages.length === 0}
-        <p class="hint">Ask for an edit in plain words. Céline plans it, shows each step, and you keep or undo it.</p>
+        <p class="hint">Chat with Céline or ask for an edit in plain words. She shows a draft first, and nothing changes until you keep it.</p>
       {/if}
       <div class="chips">
         {#each chips as chip}<button onclick={() => send(chip)}>{chip}</button>{/each}
@@ -90,6 +163,17 @@
   @keyframes dots { 0%, 80%, 100% { opacity: .25; transform: translateY(0) } 40% { opacity: 1; transform: translateY(-3px) } }
   .shim { height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgba(255,255,255,.06) 0, rgba(255,255,255,.22) 50%, rgba(255,255,255,.06) 100%); background-size: 160px 100%; background-repeat: no-repeat; animation: shimmer 1.6s linear infinite; }
   @keyframes shimmer { 0% { background-position: -160px 0 } 100% { background-position: 320px 0 } }
+  .msg.error { border-color: rgba(233, 162, 187, .45); color: #f2d6e0; }
+  .draft { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); }
+  .draft.on { border-color: var(--rose); box-shadow: 0 0 0 1px rgba(233, 162, 187, .35); }
+  .draft ul { margin: 0; padding-left: 16px; color: #d9d2dc; }
+  .acts { display: flex; gap: 6px; align-items: center; }
+  .acts button { height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .06); }
+  .acts .keep { background: var(--wine); border-color: var(--wine); color: #fff; }
+  .done { color: var(--rose); margin-right: auto; }
+  .step { display: flex; align-items: center; gap: 8px; color: #d9d2dc; }
+  .step i { width: 6px; height: 6px; border-radius: 50%; background: var(--rose); }
+  .step.live i { animation: breathe 1.2s ease-in-out infinite; }
   .hint { margin: 0; color: #bdb6c0; line-height: 1.5; }
   .chips { margin-top: auto; display: flex; flex-wrap: wrap; gap: 6px; }
   .chips button { height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, .18); background: rgba(255, 255, 255, .06); font-size: 11px; }

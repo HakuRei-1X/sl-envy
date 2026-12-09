@@ -42,6 +42,7 @@
   let side = $state<'inspector' | 'celine' | null>('celine');
   const showSide = (panel: 'inspector' | 'celine') => (side = side === panel ? null : panel);
   let searching = $state(false);
+  let refresh = $state(0);
   let page = $state('Edit');
   const pages = ['Media', 'Edit', 'Lyrics', 'Look', 'Deliver'];
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -210,7 +211,7 @@
 
     <section class="monitor" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
-      <Viewer {project} {playhead} {playing} bind:size={viewerSize} />
+      <Viewer {project} {playhead} {playing} {refresh} bind:size={viewerSize} />
       <div class="transport">
         <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
         <button class="play" aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space). J back, K stop, L play" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
@@ -218,7 +219,7 @@
       </div>
     </section>
 
-    {#if side === 'celine'}<Celine />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
+    {#if side === 'celine'}<Celine {playhead} onkept={(u) => { current = u; refresh++; }} onundo={() => change({ op: 'undo' })} onpreview={() => refresh++} />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
   </div>
 
   <section class="lower">

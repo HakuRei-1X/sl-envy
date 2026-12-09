@@ -1,5 +1,6 @@
 //! Native Whisper inference and word alignment run off the UI thread.
 use crate::{media, model::{AudioTrack, Lyric, Project}, render};
+pub(crate) use sl_envy_engine::speech::{SpeechOptions, WHISPER_MODELS};
 use eframe::egui;
 use serde::Deserialize;
 use std::{
@@ -242,11 +243,6 @@ fn recognize(source: AudioSource, cli: &Path, model: &Path, language: &str, mode
     Ok(cues)
 }
 
-const WHISPER_MODELS: &[(&str, &str)] = &[
-    ("Tiny", "tiny"), ("Base", "base"), ("Small", "small"), ("Medium", "medium"),
-    ("Large v3 Turbo", "large-v3-turbo"), ("Large v3", "large-v3"),
-];
-
 fn model_label(path: &Path) -> &str {
     let stem = path.file_stem().and_then(|name| name.to_str()).unwrap_or("Choose model");
     let key = stem.strip_prefix("ggml-").unwrap_or(stem);
@@ -278,34 +274,6 @@ struct PendingTranscription {
     worker: JoinHandle<()>,
 }
 
-#[derive(Default, Debug, PartialEq, serde::Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub(super) struct SpeechOptions {
-    pub model: Option<String>,
-    pub language: Option<String>,
-    pub mode: Option<String>,
-    pub lead: Option<f64>,
-    pub align: Option<bool>,
-}
-impl SpeechOptions {
-    pub(super) fn validate(&self) -> Result<(), String> {
-        if self.model.as_ref().is_some_and(|m| !WHISPER_MODELS.iter().any(|(_,id)|*id==m))
-            || self.language.as_ref().is_some_and(|s|s!="auto" && (!(2..=3).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_lowercase())))
-            || self.lead.is_some_and(|n|!(0.0..=0.5).contains(&n))
-            || self.mode.as_deref().is_some_and(|s|!matches!(s,"impact"|"word"|"line")) {
-            Err("Invalid transcription settings.".into())
-        } else { Ok(()) }
-    }
-    pub(super) fn description(&self)->String {
-        let mut parts=vec!["Transcribe timeline audio".to_owned()];
-        if let Some(model)=&self.model {parts.push(model.clone());}
-        if let Some(lang)=&self.language {parts.push(lang.clone());}
-        if let Some(mode)=&self.mode {parts.push(format!("{mode} grouping"));}
-        if let Some(lead)=self.lead {parts.push(format!("{lead}s lead-in"));}
-        if let Some(align)=self.align {parts.push(format!("word alignment {align}"));}
-        parts.join(" · ")
-    }
-}
 pub struct LyricsTool {
     cli: PathBuf, model: PathBuf, model_dir: PathBuf, language: String, mode: Mode, lead: f64,
     align: bool,

@@ -123,6 +123,15 @@ impl Session {
         Ok(true)
     }
 
+    /// Replaces the project with an edited copy (a draft the user kept), as
+    /// one undoable step.
+    pub fn adopt(&mut self, project: Project) {
+        self.project = project;
+        self.project.assign_media_colors();
+        self.history.changed(&self.project, false);
+        let _ = self.history.sync(false);
+    }
+
     /// Saves to the project's file, or to `target` (Save As).
     pub fn save(&mut self, target: Option<PathBuf>) -> Result<(), String> {
         let path = target.or_else(|| self.path.clone()).ok_or("Choose where to save first.")?;

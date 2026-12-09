@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! Sl-Envy Studio: the Tauri front end. The page asks for things through
 //! commands; pictures come back over the `slenvy://` protocol.
+mod celine;
 mod edit;
 mod frames;
 mod player;
@@ -19,6 +20,7 @@ struct App {
     player: Player,
     /// Decoded waveforms by source file; None when a file has no sound.
     waves: Mutex<HashMap<PathBuf, Option<Arc<Wave>>>>,
+    drafts: celine::Drafts,
 }
 
 fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
@@ -96,6 +98,49 @@ async fn waveform(app: State<'_, App>, path: String) -> Result<Option<serde_json
     Ok(wave.map(|w| serde_json::json!({ "peaks": w.peaks, "pps": w.pps })))
 }
 
+/// One chat turn with Céline. Drafts stay here until kept or dropped.
+#[tauri::command]
+async fn celine(handle: tauri::AppHandle, app: State<'_, App>, request: String, history: Vec<String>, playhead: f64) -> Result<celine::Answer, String> {
+    let project = with_session(&app, |s| Ok(s.project.clone()))?;
+    celine::step(&handle, "Reading your project");
+    let worker = handle.clone();
+    let base = project.clone();
+    let (reply, drafts) = tauri::async_runtime::spawn_blocking(move || celine::ask(&worker, &request, &history, &base, playhead))
+        .await.map_err(|e| e.to_string())??;
+    let views = drafts.iter().map(|d| celine::DraftView { title: d.title.clone(), lines: d.lines.clone() }).collect();
+    let snapshot = serde_json::to_vec(&project).unwrap_or_default();
+    *app.drafts.held.lock().unwrap() = Some((snapshot, drafts.into_iter().map(|d| d.project).collect()));
+    Ok(celine::Answer { reply, drafts: views })
+}
+
+/// Shows a draft in the viewer without changing the project (None: stop).
+#[tauri::command]
+fn preview_draft(app: State<'_, App>, index: Option<usize>) -> Result<(), String> {
+    let draft = index.and_then(|i| app.drafts.held.lock().unwrap().as_ref().and_then(|(_, d)| d.get(i).cloned()));
+    let project = match draft { Some(p) => p, None => with_session(&app, |s| Ok(s.project.clone()))? };
+    app.player.pause();
+    app.frames.set_project(project);
+    Ok(())
+}
+
+/// Keeps a draft as one undoable edit.
+#[tauri::command]
+fn keep_draft(app: State<'_, App>, index: usize) -> Result<Update, String> {
+    let held = app.drafts.held.lock().unwrap().take();
+    let Some((snapshot, mut drafts)) = held else { return Err("That draft is gone. Ask again.".into()) };
+    if index >= drafts.len() { return Err("That draft is gone. Ask again.".into()); }
+    with_session(&app, |session| {
+        if serde_json::to_vec(&session.project).unwrap_or_default() != snapshot {
+            return Err("The project changed since I made that draft. Ask me again.".into());
+        }
+        app.player.pause();
+        session.adopt(drafts.swap_remove(index));
+        app.player.set_project(&session.project);
+        app.frames.set_project(session.project.clone());
+        Ok(update(session))
+    })
+}
+
 /// Applies an edit and returns the new project, or None when nothing changed.
 #[tauri::command]
 fn edit(app: State<'_, App>, edit: Edit) -> Result<Option<Update>, String> {
@@ -148,6 +193,7 @@ fn main() {
                 frames: Arc::new(Frames::start(handle.clone())),
                 player: Player::start(handle),
                 waves: Mutex::default(),
+                drafts: celine::Drafts::default(),
             });
             Ok(())
         })
@@ -164,7 +210,7 @@ fn main() {
                 None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, save, play, pause])
+        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

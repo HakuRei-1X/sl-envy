@@ -6,8 +6,9 @@
     project,
     playhead,
     playing = false,
+    refresh = 0,
     size = $bindable({ w: 0, h: 0 }),
-  }: { project: ProjectView | null; playhead: number; playing?: boolean; size?: { w: number; h: number } } = $props();
+  }: { project: ProjectView | null; playhead: number; playing?: boolean; refresh?: number; size?: { w: number; h: number } } = $props();
 
   let boxWidth = $state(0);
   let boxHeight = $state(0);
@@ -30,6 +31,7 @@
   });
 
   $effect(() => {
+    void refresh;
     if (!project || fit.w < 8 || playing) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     waiting = true;

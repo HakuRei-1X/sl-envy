@@ -70,6 +70,36 @@ function demoWave(path: string): Wave {
   return { peaks, pps };
 }
 
+export interface CelineDraft { title: string; lines: string[] }
+export interface CelineAnswer { reply: string; drafts: CelineDraft[] }
+
+/** One chat turn with Céline; `history` holds "You · …" / "Envy · …" lines. */
+export async function askCeline(request: string, history: string[], playhead: number): Promise<CelineAnswer> {
+  if (!inTauri) {
+    demoSteps.forEach((text, i) => setTimeout(() => celineListeners.forEach((f) => f(text)), 300 + i * 500));
+    await new Promise((r) => setTimeout(r, 1800));
+    if (/caption|lyric|bold|bigger/i.test(request)) return { reply: 'Here are two looks for the captions.', drafts: [
+      { title: 'Bold and bigger', lines: ['Caption size 72 px', 'Bold on'] },
+      { title: 'Clean uppercase', lines: ['Uppercase on'] }] };
+    return { reply: "Hi! I can trim, retime and style your edit. Tell me what you'd like and I'll show a draft first.", drafts: [] };
+  }
+  return invoke<CelineAnswer>('celine', { request, history, playhead });
+}
+const demoSteps = ['Reading your project', 'Asking my local model', 'Checking the drafts against your project'];
+const celineListeners: ((text: string) => void)[] = [];
+export function onCelineStep(f: (text: string) => void) {
+  if (!inTauri) { celineListeners.push(f); return () => celineListeners.splice(celineListeners.indexOf(f), 1); }
+  const stop = listen<string>('celine-step', (e) => f(e.payload));
+  return () => { stop.then((u) => u()); };
+}
+export async function previewDraft(index: number | null): Promise<void> {
+  if (inTauri) await invoke('preview_draft', { index });
+}
+export async function keepDraft(index: number): Promise<Update> {
+  if (!inTauri) return demo.update('Kept a draft from Céline');
+  return invoke<Update>('keep_draft', { index });
+}
+
 export async function drag(request: DragRequest): Promise<DragResult> {
   if (!inTauri) return demo.drag(request);
   return invoke<DragResult>('drag', { request });

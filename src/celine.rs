@@ -426,7 +426,7 @@ struct Job {
     failed: bool,
 }
 
-pub(crate) struct LlmDraft { pub title: String, pub lines: Vec<String>, pub project: Project }
+pub(crate) use sl_envy_engine::assistant::Drafted as LlmDraft;
 
 #[derive(Default)]
 pub(crate) struct Celine {
@@ -1174,7 +1174,7 @@ impl NativeEditor {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::assistant::draft_projects(&text, &project, playhead));
+            let _ = tx.send(sl_envy_engine::assistant::draft_projects(&text, &project, playhead));
             ctx2.request_repaint();
         });
         self.celine.llm = Some((run, rx));
