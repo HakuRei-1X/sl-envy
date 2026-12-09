@@ -17,6 +17,7 @@ export type Edit =
   | { op: 'set'; item: ItemId; key: string; value: number | boolean | string }
   | { op: 'texts'; changes: [number, string][] }
   | { op: 'look'; key: string; value: number | boolean | string }
+  | { op: 'tool'; name: string; at?: number; value?: unknown }
   | { op: 'undo' } | { op: 'redo' };
 export interface DragRequest { item: ItemId; handle: Handle; delta: number; scale: number; snap: boolean; snap_beats: boolean; playhead: number; bypass: boolean }
 export interface DragResult { start: number; end: number; snapped: [number, string] | null }
@@ -24,6 +25,7 @@ export interface MediaItem { name: string; path?: string; kind: 'video' | 'audio
 export interface ProjectView {
   name: string; path: string; duration: number; fps: number; width: number; height: number;
   media: MediaItem[]; clips: Item[]; lyrics: Item[]; audio: Item[]; images: Item[]; effects: Item[]; beats: number[];
+  tracks?: Record<string, boolean>;
 }
 export interface FrameEvent { id: number; at: number; ms: number; error: string | null }
 
@@ -313,6 +315,11 @@ const demo = {
       if (change.key === 'text' || change.key === 'name') item.name = String(change.value);
       else if (change.key === 'start' || change.key === 'end') item[change.key] = Number(change.value);
     }
+    if (change.op === 'tool') {
+      const t = (p.tracks ??= { show_video: true, mute_video: false, show_audio: true, mute_audio: false, show_lyrics: true, lock_lyrics: false, show_images: true, show_adjustments: true, mix_game_audio: false });
+      if (change.name in t) t[change.name] = typeof change.value === 'boolean' ? change.value : !t[change.name];
+      else if (change.name === 'snap_cuts' || change.name === 'cut_beats' || change.name === 'join' || change.name === 'close_gaps' || change.name === 'bars') { /* desktop only */ }
+    }
     if (change.op === 'split') {
       const i = p.clips.findIndex((c) => change.at > c.start + 0.05 && change.at < c.end - 0.05);
       if (i < 0) { this.past.pop(); return null; }
@@ -513,4 +520,38 @@ export interface NativePlan {
 export async function nativePlan(): Promise<NativePlan | null> {
   if (!inTauri) return (globalThis as { __demoPlan?: NativePlan }).__demoPlan ?? null;
   return invoke<NativePlan>('native_plan');
+}
+
+// ---- Classic's tools: preferences, Whisper captions, beat detection, fullscreen ----
+export interface Prefs { whisper_model: string; language: string; caption_mode: string; lead_in: number; word_alignment: boolean; autosave_seconds: number }
+export interface PrefsView { prefs: Prefs; models: string[]; speech: string | null }
+const demoPrefs: PrefsView = { prefs: { whisper_model: '', language: 'auto', caption_mode: 'impact', lead_in: 0.08, word_alignment: true, autosave_seconds: 60 }, models: ['Small'], speech: null };
+
+export async function preferences(): Promise<PrefsView> {
+  if (!inTauri) return structuredClone(demoPrefs);
+  return invoke('preferences');
+}
+export async function setPreferences(prefs: Prefs): Promise<PrefsView> {
+  if (!inTauri) { demoPrefs.prefs = { ...prefs }; return structuredClone(demoPrefs); }
+  return invoke('set_preferences', { prefs });
+}
+export async function generateCaptions(): Promise<Update> {
+  if (!inTauri) throw new Error('Whisper runs in the desktop app.');
+  return invoke('generate_captions');
+}
+export async function cancelCaptions() { if (inTauri) await invoke('cancel_captions'); }
+export async function detectBeats(): Promise<Update> {
+  if (!inTauri) throw new Error('Beat detection runs in the desktop app.');
+  return invoke('detect_beats');
+}
+export async function toggleFullscreen(): Promise<boolean> {
+  if (!inTauri) {
+    if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen().catch(() => {});
+    return !!document.fullscreenElement;
+  }
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const w = getCurrentWindow();
+  const next = !(await w.isFullscreen());
+  await w.setFullscreen(next);
+  return next;
 }

@@ -19,6 +19,8 @@ pub struct ProjectView {
     /// Impacts, adjustment layers and slow-motion ranges.
     pub effects: Vec<Item>,
     pub beats: Vec<f64>,
+    /// Classic's track switches: show, mute and lock.
+    pub tracks: std::collections::BTreeMap<&'static str, bool>,
 }
 
 #[derive(Serialize)]
@@ -135,6 +137,10 @@ impl ProjectView {
             images,
             effects,
             beats: beats::timeline_beats(project),
+            tracks: [("show_video", project.show_video), ("mute_video", project.mute_video), ("show_audio", project.show_audio),
+                ("mute_audio", project.mute_audio), ("show_lyrics", project.show_lyrics), ("lock_lyrics", project.lock_lyrics),
+                ("show_images", project.show_images), ("show_adjustments", project.show_adjustments), ("mix_game_audio", project.mix_game_audio)]
+                .into_iter().collect(),
         }
     }
 }

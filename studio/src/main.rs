@@ -9,6 +9,7 @@ mod library;
 mod stream;
 mod native;
 mod player;
+mod speech;
 mod view;
 
 use edit::{update, DragRequest, DragResult, Edit, Session, Update};
@@ -27,6 +28,7 @@ struct App {
     drafts: celine::Drafts,
     deliver: deliver::Deliver,
     stream: stream::Stream,
+    captions: speech::Job,
 }
 
 fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
@@ -57,13 +59,21 @@ fn pick_ai_path(kind: String) -> Option<String> {
 fn open_project(app: State<'_, App>, path: Option<String>) -> Result<Option<Update>, String> {
     let path = match path {
         Some(path) => PathBuf::from(path),
-        None => match rfd::FileDialog::new().add_filter("Sl-Envy project", &["json"]).pick_file() {
+        None => match rfd::FileDialog::new().add_filter("Sl-Envy project", &["json", "lyricsproj"]).pick_file() {
             Some(path) => path,
             None => return Ok(None),
         },
     };
-    let session = Session::open(path.clone())?;
-    library::remember(&path, &session.project.name);
+    let legacy = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lyricsproj"));
+    let session = if legacy {
+        // Old web-editor archives open as a new, unsaved project; the
+        // .lyricsproj itself is never written to.
+        let report = sl_envy_engine::legacy::import(&path)?;
+        let mut session = Session::new_project();
+        session.adopt(report.project);
+        session
+    } else { Session::open(path.clone())? };
+    if !legacy { library::remember(&path, &session.project.name); }
     let opened = update(&session);
     app.player.pause();
     app.player.set_project(&session.project);
@@ -373,6 +383,54 @@ fn look(app: State<'_, App>) -> Result<sl_envy_engine::inspect::Inspection, Stri
     with_session(&app, |s| Ok(sl_envy_engine::inspect::look(&s.project)))
 }
 
+/// The preferences panel's settings and the Whisper models on this PC.
+#[tauri::command]
+fn preferences() -> speech::PrefsView { speech::view() }
+
+#[tauri::command]
+fn set_preferences(prefs: speech::Prefs) -> Result<speech::PrefsView, String> {
+    let view = speech::save(&prefs)?;
+    sl_envy_engine::storage::set_autosave_seconds(view.prefs.autosave_seconds);
+    Ok(view)
+}
+
+/// Transcribes the timeline's sound with Whisper and replaces the captions,
+/// as one undoable step.
+#[tauri::command]
+async fn generate_captions(app: State<'_, App>) -> Result<Update, String> {
+    let project = with_session(&app, |s| Ok(s.project.clone()))?;
+    let job = app.captions.clone();
+    let cues = tauri::async_runtime::spawn_blocking(move || speech::captions(project, &job)).await.map_err(|e| e.to_string())??;
+    if cues.is_empty() { return Err("Whisper didn't hear any words.".into()); }
+    with_session(&app, |session| {
+        let mut next = session.project.clone();
+        next.lyrics = cues;
+        session.adopt(next);
+        app.frames.set_project(session.project.clone());
+        app.player.set_project(&session.project);
+        Ok(update(session))
+    })
+}
+
+#[tauri::command]
+fn cancel_captions(app: State<'_, App>) { app.captions.cancel(); }
+
+/// Finds the beats of the song so cuts can snap to them.
+#[tauri::command]
+async fn detect_beats(app: State<'_, App>) -> Result<Update, String> {
+    let path = with_session(&app, |s| speech::beat_source(&s.project).ok_or_else(|| "Add a song first.".to_string()))?;
+    let found = path.clone();
+    let times = tauri::async_runtime::spawn_blocking(move || sl_envy_engine::beats::detect(&found)).await.map_err(|e| e.to_string())??;
+    if times.is_empty() { return Err("No beats found in that song.".into()); }
+    with_session(&app, |session| {
+        let mut next = session.project.clone();
+        next.detected_beats.insert(path, times);
+        session.adopt(next);
+        app.player.set_project(&session.project);
+        Ok(update(session))
+    })
+}
+
 /// Applies an edit and returns the new project, or None when nothing changed.
 #[tauri::command]
 fn edit(app: State<'_, App>, edit: Edit) -> Result<Option<Update>, String> {
@@ -431,6 +489,7 @@ fn main() {
                 waves: Mutex::default(),
                 drafts: celine::Drafts::default(),
                 deliver: deliver::Deliver::default(),
+                captions: speech::Job::default(),
             });
             // Autosave: drafts go to the shared Recovery folder on Classic's interval.
             sl_envy_engine::storage::set_autosave_seconds(library::autosave_seconds());
@@ -465,7 +524,7 @@ fn main() {
                 _ => responder.respond(missing()),
             }
         })
-        .invoke_handler(tauri::generate_handler![native_plan, stream_url, import_srt, export_srt, places, add_bookmark, remove_bookmark, choose_medal_folder, list_folder, import_paths, recent_projects, autosaves, open_autosave, ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
+        .invoke_handler(tauri::generate_handler![preferences, set_preferences, generate_captions, cancel_captions, detect_beats, native_plan, stream_url, import_srt, export_srt, places, add_bookmark, remove_bookmark, choose_medal_folder, list_folder, import_paths, recent_projects, autosaves, open_autosave, ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

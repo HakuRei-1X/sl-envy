@@ -17,6 +17,9 @@
   import Deliver from './lib/Deliver.svelte';
   import Look from './lib/Look.svelte';
   import Palette, { type Action } from './lib/Palette.svelte';
+  import ToolsMenu from './lib/ToolsMenu.svelte';
+  import Preferences from './lib/Preferences.svelte';
+  import { detectBeats, generateCaptions, cancelCaptions, toggleFullscreen } from './lib/api';
   import { timecode } from './lib/time';
 
   let current = $state<Update | null>(null);
@@ -69,6 +72,21 @@
   let playheadTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => { const t = playhead; if (!celineOut) return; clearTimeout(playheadTimer); playheadTimer = setTimeout(() => emitAll('playhead', t), 120); });
   let searching = $state(false);
+  // Classic's long jobs and view modes.
+  let busy = $state('');
+  let prefsOpen = $state(false);
+  let focusView = $state(false);
+  async function job(label: string, work: () => Promise<Update>, done: (u: Update) => string) {
+    if (busy || !current) return;
+    if (playing) await stop();
+    busy = label; say(`${label}…`);
+    try { const u = await work(); current = u; refresh++; say(done(u)); }
+    catch (error) { say(String(error)); }
+    finally { busy = ''; }
+  }
+  const findBeats = () => job('Finding beats', detectBeats, (u) => `Found ${u.project.beats.length} beats`);
+  const makeCaptions = () => job('Generating captions', generateCaptions, (u) => `Made ${u.project.lyrics.length} captions. Ctrl+Z to undo.`);
+  const fullscreen = () => toggleFullscreen().catch((e) => say(String(e)));
   let refresh = $state(0);
   let page = $state('Edit');
   const pages = ['Media', 'Edit', 'Lyrics', 'Look', 'Deliver'];
@@ -190,6 +208,10 @@
     const frame = 1 / (project?.fps || 30);
     const k = event.key.toLowerCase();
     if (event.ctrlKey && k === 'k') { event.preventDefault(); searching = true; return; }
+    if (event.key === 'F11') { event.preventDefault(); fullscreen(); return; }
+    if (event.altKey && k === 'p') { event.preventDefault(); focusView = !focusView; return; }
+    if (event.key === 'Escape' && focusView) { focusView = false; return; }
+    if (event.ctrlKey && k === ',') { event.preventDefault(); prefsOpen = true; return; }
     if (!event.ctrlKey && k === 'j') { event.preventDefault(); stop().then(() => step(-10 * frame)); return; }
     if (k === ',' || k === '.') { event.preventDefault(); stop().then(() => step(k === ',' ? -frame : frame)); return; }
     if (k === ' ' || k === 'k' || (k === 'l' && !event.ctrlKey)) {
@@ -221,7 +243,7 @@
     listenAll('celine-preview', () => refresh++);
     listenAll('celine-hello', () => emitAll('playhead', playhead));
     onDropFiles((paths) => {
-      const projects = paths.filter((p) => p.toLowerCase().endsWith('.json'));
+      const projects = paths.filter((p) => /\.(json|lyricsproj)$/i.test(p));
       if (projects.length) open(projects[0]); else addPaths(paths);
     });
     onFrame((e) => { if (playing && !e.error) playhead = e.at; });
@@ -258,6 +280,19 @@
     { name: snap ? 'Turn snapping off' : 'Turn snapping on', detail: 'Snap to edges and the playhead', keys: 'N', run: () => (snap = !snap) },
     { name: snapBeats ? 'Stop snapping to beats' : 'Snap to beats', detail: 'Use the detected beats', enabled: !!project?.beats.length, run: () => (snapBeats = !snapBeats) },
     { name: 'Inspector', detail: 'Settings for the selected item', keys: 'I', run: () => (side = 'inspector') },
+    { name: 'Generate captions', detail: 'Transcribe the song with Whisper', enabled: !!project && !busy, run: makeCaptions },
+    ...(busy === 'Generating captions' ? [{ name: 'Stop generating captions', detail: 'Cancel Whisper', run: () => cancelCaptions() }] : []),
+    { name: 'Detect beats', detail: 'Find the beats of the song', enabled: !!project && !busy, run: findBeats },
+    { name: 'Cut on beats', detail: 'Split the video on every beat from the playhead', enabled: !!project?.beats.length, run: () => change({ op: 'tool', name: 'cut_beats', at: playhead, value: 1 }) },
+    { name: 'Snap cuts to beats', detail: 'Move each cut onto the nearest beat', enabled: !!project?.beats.length, run: () => change({ op: 'tool', name: 'snap_cuts' }) },
+    { name: 'Join clips', detail: 'Join the clip at the playhead with the next one', enabled: !!project?.clips.length, run: () => change({ op: 'tool', name: 'join', at: playhead }) },
+    { name: 'Close gaps', detail: 'Remove empty space between video clips', enabled: !!project?.clips.length, run: () => change({ op: 'tool', name: 'close_gaps' }) },
+    { name: 'Cinematic bars', detail: 'Add letterbox bars at the playhead', enabled: !!project, run: () => change({ op: 'tool', name: 'bars', at: playhead }) },
+    ...([['show_video', 'video track'], ['mute_video', 'video sound'], ['show_audio', 'audio tracks'], ['mute_audio', 'audio sound'], ['show_lyrics', 'captions'], ['lock_lyrics', 'caption lock'], ['show_images', 'images'], ['mix_game_audio', 'game audio mix']] as const)
+      .map(([key, what]) => ({ name: `Toggle ${what}`, detail: project?.tracks?.[key] ? 'Currently on' : 'Currently off', enabled: !!project, run: () => change({ op: 'tool', name: key }) })),
+    { name: 'Preferences', detail: 'Whisper, captions, autosave, title bar', keys: 'Ctrl+,', run: () => (prefsOpen = true) },
+    { name: focusView ? 'Leave focus viewer' : 'Focus viewer', detail: 'Give the viewer the whole window', keys: 'Alt+P', run: () => { focusView = !focusView; if (page === 'Media') page = 'Edit'; } },
+    { name: 'Fullscreen', detail: 'Toggle fullscreen', keys: 'F11', run: fullscreen },
     { name: 'Céline', detail: 'Ask the editing assistant', run: () => (side = 'celine') },
     ...pages.filter((name) => name !== page).map((name) => ({ name: `${name} page`, detail: 'Switch page', run: () => pick(name) })),
   ]);
@@ -268,7 +303,7 @@
 <svelte:window onkeydown={key} />
 
 {#if splash}<Splash ondone={() => (splash = false)} />{/if}
-<div class="app">
+<div class="app" class:focus={focusView}>
   <header class="top glass" class:light={topbar === 'light'} data-tauri-drag-region>
     <FileMenu canSave={!!project} onsrt={srt} onnew={fresh} onopen={() => open()} onopenpath={(p) => open(p)} onautosave={restore} onsave={save} onimport={addMedia} onlibrary={() => pick('Media')} />
     <button class="ib" onclick={addMedia}>Import…</button>
@@ -277,7 +312,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.13</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.14</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -364,9 +399,11 @@
       <button class="ib" class:on={tool === 'blade'} aria-pressed={tool === 'blade'} title="Click a video clip to cut it (B). S cuts at the playhead." onclick={() => (tool = 'blade')}>Blade</button>
       <span class="sep"></span>
       <button class="ib" class:on={snap} aria-pressed={snap} title="Snap to edges, the playhead and 30-second marks (N). Hold Alt to drag freely." onclick={() => (snap = !snap)}>Snap</button>
-      <button class="ib" class:on={snapBeats} aria-pressed={snapBeats} disabled={!project?.beats.length} title={project?.beats.length ? 'Snap to beats' : 'Detect beats in the current editor first'} onclick={() => (snapBeats = !snapBeats)}>Beats</button>
+      <button class="ib" class:on={snapBeats} aria-pressed={snapBeats} disabled={!project?.beats.length} title={project?.beats.length ? 'Snap to beats' : 'Detect beats first (Tools, Detect beats)'} onclick={() => (snapBeats = !snapBeats)}>Beats</button>
       <span class="sep"></span>
       <button class="ib" disabled={!selected} title="Delete the selected item (Delete)" onclick={() => selected && change({ op: 'delete', item: selected })}>Delete</button>
+      <span class="sep"></span>
+      <ToolsMenu {project} {playhead} {busy} onedit={change} onbeats={findBeats} oncaptions={makeCaptions} onprefs={() => (prefsOpen = true)} />
       <span class="beats">{project?.beats.length ? `${project.beats.length} beats` : ''}</span>
     </div>
     <Timeline {project} bind:playhead bind:selected {tool} {snap} {snapBeats} onedit={change} ondropfiles={(paths, at) => addPaths(paths, at)} />
@@ -381,6 +418,8 @@
   </section>
 
   {#if searching}<Palette {actions} onclose={() => (searching = false)} />{/if}
+  {#if prefsOpen}<Preferences bind:topbar onclose={() => (prefsOpen = false)} />{/if}
+  {#if focusView}<button class="unfocus ib" onclick={() => (focusView = false)} title="Leave focus viewer (Esc)">Exit focus</button>{/if}
   {#if notice}<div class="notice" role="status">{notice}</div>{/if}
 </div>
 
@@ -421,6 +460,9 @@
   .celine-toggle span { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); }
 
   .upper { height: 60%; min-height: 300px; display: flex; gap: 8px; }
+  .app.focus .top, .app.focus .lower, .app.focus .upper > :global(:not(.monitor)) { display: none; }
+  .app.focus .upper { height: 100%; }
+  .unfocus { position: fixed; top: 14px; right: 16px; z-index: 25; background: rgba(30, 30, 34, .8); }
   .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
   .bar strong { color: var(--text); font-weight: 600; }
   .tc { color: var(--soft); }
