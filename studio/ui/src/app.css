@@ -30,7 +30,18 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
 }
+/* A desktop app: arrows, not hands or text bars, and nothing selectable or draggable. */
+* { cursor: inherit; -webkit-user-drag: none; }
+button, select, label, summary, [role="button"], [role="menuitem"], [role="option"] { cursor: default; }
+input:not([type=range]):not([type=checkbox]), textarea, [contenteditable="true"] { cursor: text; user-select: text; -webkit-user-select: text; }
+input[type=range] { cursor: ew-resize; }
+img, video, canvas, svg { user-select: none; -webkit-user-drag: none; }
+:focus { outline: none; }
 button { font: inherit; color: inherit; cursor: pointer; transition: background-color .18s ease, color .18s ease, border-color .18s ease, box-shadow .2s ease, transform .25s var(--spring); }
 button:active:not(:disabled) { transform: scale(.96); transition-duration: .08s; }
 
@@ -44,7 +55,8 @@ button:active:not(:disabled) { transform: scale(.96); transition-duration: .08s;
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 button:disabled { cursor: default; opacity: .45; }
-button:focus-visible, input:focus-visible { outline: 2px solid var(--rose); outline-offset: 1px; }
+button:focus-visible, input:focus-visible { outline: none; }
+button:focus-visible { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
 .ib { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #b5b2b8; }
 .ib:hover:not(:disabled) { background: rgba(255, 255, 255, .09); color: var(--text); }
 .ib.on { background: rgba(255, 255, 255, .11); color: var(--text); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }

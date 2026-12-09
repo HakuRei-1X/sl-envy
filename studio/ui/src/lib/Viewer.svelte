@@ -8,11 +8,12 @@
     project,
     playhead = $bindable(0),
     playing = false,
+    scrubbing = false,
     fast = false,
     onend,
     refresh = 0,
     size = $bindable({ w: 0, h: 0 }),
-  }: { project: ProjectView | null; playhead: number; playing?: boolean; fast?: boolean; onend?: () => void; refresh?: number; size?: { w: number; h: number } } = $props();
+  }: { project: ProjectView | null; playhead: number; playing?: boolean; scrubbing?: boolean; fast?: boolean; onend?: () => void; refresh?: number; size?: { w: number; h: number } } = $props();
 
   let boxWidth = $state(0);
   let boxHeight = $state(0);
@@ -44,13 +45,13 @@
       const got = await Promise.all(missing.map(async (x) => [x, await mediaUrl(x)] as const));
       urls = { ...urls, ...Object.fromEntries(got) };
     }
-    plan = p;
-    return p;
+    if (JSON.stringify(plan) !== JSON.stringify(p)) plan = p;
+    return plan;
   }
   // Keep the plan current while paused so scrubbing can use the videos.
   $effect(() => {
     void refresh; void project;
-    if (canNative && project?.clips.length && !playing) void loadPlan();
+    if (canNative && project?.clips.length) void loadPlan();
   });
 
   const segAt = (p: NativePlan, t: number) => p.segments.findIndex((s) => t >= s.start && t < s.end);
@@ -67,7 +68,7 @@
     if (!p || !p.segments.length || !playing) return;
     cancelAnimationFrame(raf);
     native = true;
-    let t = playhead, last = performance.now(), stall = 0, current = -1, lastSeek = 0;
+    let t = playhead, last = performance.now(), stall = 0, current = -1, lastSeek = 0, written = t, seen = plan;
     const now = () => performance.now();
     const player = (k: number) => videos[k];
     let tried = 0;
@@ -82,6 +83,24 @@
       const at = performance.now();
       const dt = Math.min(0.1, (at - last) / 1000);
       last = at;
+      // Dragged the playhead (or the plan changed under us): jump there and keep playing.
+      if (Math.abs(playhead - written) > 0.04 || plan !== seen) { if (Math.abs(playhead - written) > 0.04) t = Math.min(playhead, plan.duration); current = -1; seen = plan; }
+      if (scrubbing) {
+        // While the playhead is held, show that frame live and hold the clock.
+        t = Math.min(playhead, plan.duration);
+        const si = segAt(plan, t);
+        const sg = plan.segments[si];
+        if (sg && videos[0] && videos[1]) {
+          const k = shown < 0 ? 0 : shown;
+          videos[k].pause();
+          for (const el of sounds.values()) el.pause();
+          shown = k;
+          if (loaded[k] !== urls[sg.path] && loaded[1 - k] === urls[sg.path]) shown = 1 - k;
+          load(videos[shown], shown, sg.path, srcAt(sg, t), true);
+        } else shown = -1;
+        written = t; last = at; raf = requestAnimationFrame(tick);
+        return;
+      }
       const i = segAt(plan, t);
       const seg = plan.segments[i];
       let advanced = false;
@@ -123,7 +142,7 @@
       stall = advanced ? 0 : stall + dt;
       if (!advanced && stall > 0.4) t += dt;
       if (t >= plan.duration) { playhead = plan.duration; stopNative(); onend?.(); return; }
-      playhead = t;
+      playhead = t; written = t;
       for (const snd of plan.sounds) {
         let el = sounds.get(snd.path + snd.start);
         if (!el) { el = new Audio(urls[snd.path]); el.preload = 'auto'; sounds.set(snd.path + snd.start, el); }

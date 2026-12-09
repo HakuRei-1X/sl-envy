@@ -18,6 +18,7 @@
   import Look from './lib/Look.svelte';
   import Palette, { type Action } from './lib/Palette.svelte';
   import ToolsMenu from './lib/ToolsMenu.svelte';
+  import ContextMenu, { type MenuItem } from './lib/ContextMenu.svelte';
   import Preferences from './lib/Preferences.svelte';
   import { detectBeats, generateCaptions, cancelCaptions, toggleFullscreen } from './lib/api';
   import { timecode } from './lib/time';
@@ -74,6 +75,31 @@
   let searching = $state(false);
   // Classic's long jobs and view modes.
   let busy = $state('');
+  let scrubbing = $state(false);
+  let ctx = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  function timelineMenu(info: { x: number; y: number; at: number; item: ItemId | null }) {
+    const clip = info.item?.kind === 'clip';
+    const tool = (name: string, value?: unknown, at = info.at) => () => change({ op: 'tool', name, at, value });
+    ctx = { x: info.x, y: info.y, items: [
+      { label: 'Cut here', keys: 'S', enabled: !!project?.clips.length, run: () => change({ op: 'split', at: info.at, snap_beats: snapBeats }) },
+      { label: 'Cut at playhead', enabled: !!project?.clips.length, run: () => change({ op: 'split', at: playhead, snap_beats: snapBeats }) },
+      { label: 'Join with next clip', enabled: clip, run: tool('join', undefined, info.at) },
+      { label: 'Delete', keys: 'Del', enabled: !!info.item, run: () => info.item && change({ op: 'delete', item: info.item }) },
+      { separator: true, label: '' },
+      { label: 'Move playhead here', run: () => (playhead = info.at) },
+      { label: 'Add cinematic bars here', run: tool('bars') },
+      { label: 'Close gaps', enabled: !!project?.clips.length, run: tool('close_gaps') },
+      { separator: true, label: '' },
+      { label: 'Detect beats', enabled: !busy, run: findBeats },
+      { label: 'Cut on every beat from here', enabled: !!project?.beats.length, run: tool('cut_beats', 1) },
+      { label: 'Snap cuts to beats', enabled: !!project?.beats.length, run: tool('snap_cuts') },
+      { separator: true, label: '' },
+      { label: 'Generate captions', enabled: !busy, run: makeCaptions },
+      { label: 'Import media here…', run: () => { playhead = info.at; void addMedia(); } },
+      { label: 'Undo', keys: 'Ctrl+Z', enabled: !!current?.can_undo, run: () => change({ op: 'undo' }) },
+      { label: 'Redo', keys: 'Ctrl+Y', enabled: !!current?.can_redo, run: () => change({ op: 'redo' }) },
+    ] };
+  }
   let prefsOpen = $state(false);
   let focusView = $state(false);
   async function job(label: string, work: () => Promise<Update>, done: (u: Update) => string) {
@@ -170,7 +196,8 @@
 
   async function change(edit: Edit) {
     if (!current) return;
-    if (playing) await stop();
+    // Fast playback keeps running through an edit; only the exact player has to stop.
+    if (playing && exactPlayback) await stop();
     try {
       const next = await applyEdit(edit);
       if (!next) return;
@@ -312,7 +339,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.14</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.15</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -380,7 +407,7 @@
     {#if page !== 'Media'}
     <section class="monitor glass" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
-      <Viewer {project} bind:playhead {playing} fast={!exactPlayback} onend={() => (playing = false)} {refresh} bind:size={viewerSize} />
+      <Viewer {project} bind:playhead {playing} {scrubbing} fast={!exactPlayback} onend={() => (playing = false)} {refresh} bind:size={viewerSize} />
       <div class="transport">
         <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
         <button class="play" class:live={playing} aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space). J back, K stop, L play" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
@@ -406,7 +433,7 @@
       <ToolsMenu {project} {playhead} {busy} onedit={change} onbeats={findBeats} oncaptions={makeCaptions} onprefs={() => (prefsOpen = true)} />
       <span class="beats">{project?.beats.length ? `${project.beats.length} beats` : ''}</span>
     </div>
-    <Timeline {project} bind:playhead bind:selected {tool} {snap} {snapBeats} onedit={change} ondropfiles={(paths, at) => addPaths(paths, at)} />
+    <Timeline {project} bind:playhead bind:selected bind:scrubbing oncontext={timelineMenu} {tool} {snap} {snapBeats} onedit={change} ondropfiles={(paths, at) => addPaths(paths, at)} />
     <nav class="pages" aria-label="Pages">
       <div class="seg" style:--i={pages.indexOf(page)} style:--n={pages.length}>
       <span class="thumb-slide" aria-hidden="true"></span>
@@ -418,6 +445,7 @@
   </section>
 
   {#if searching}<Palette {actions} onclose={() => (searching = false)} />{/if}
+  {#if ctx}<ContextMenu x={ctx.x} y={ctx.y} items={ctx.items} onclose={() => (ctx = null)} />{/if}
   {#if prefsOpen}<Preferences bind:topbar onclose={() => (prefsOpen = false)} />{/if}
   {#if focusView}<button class="unfocus ib" onclick={() => (focusView = false)} title="Leave focus viewer (Esc)">Exit focus</button>{/if}
   {#if notice}<div class="notice" role="status">{notice}</div>{/if}

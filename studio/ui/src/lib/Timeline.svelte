@@ -1,26 +1,30 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { drag as dragTo, waveform, type Edit, type Handle, type Item, type ItemId, type ProjectView, type Wave } from './api';
-  import { shortTime } from './time';
+  import { shortTime, timecode } from './time';
 
   let {
     project,
     playhead = $bindable(0),
     selected = $bindable(null),
+    scrubbing = $bindable(false),
     tool = 'select',
     snap = true,
     snapBeats = false,
     onedit,
     ondropfiles,
+    oncontext,
   }: {
     project: ProjectView | null;
     playhead: number;
     selected: ItemId | null;
+    scrubbing?: boolean;
     tool?: 'select' | 'blade';
     snap?: boolean;
     snapBeats?: boolean;
     onedit: (edit: Edit) => void;
     ondropfiles?: (paths: string[], at: number) => void;
+    oncontext?: (info: { x: number; y: number; at: number; item: ItemId | null }) => void;
   } = $props();
   let dropAt = $state<number | null>(null);
   const dragged = (e: DragEvent) => e.dataTransfer?.types.includes('application/x-slenvy-paths');
@@ -109,7 +113,8 @@
   let zoom = $state(0); // pixels per second, 0 = fit
   let scroll = $state(0); // seconds at the left edge
   let override = $state<{ id: ItemId; start: number; end: number; snapped: [number, string] | null } | null>(null);
-  let hoverCursor = $state('text');
+  let tipX = $state(0);
+  let hoverCursor = $state('default');
 
   const duration = $derived(Math.max(project?.duration ?? 0, 1));
   const fitZoom = $derived(width > 0 ? (width - 16) / duration : 10);
@@ -145,11 +150,33 @@
     // The playhead is a separate layer, so playback doesn't repaint the lanes.
     void scroll; void pps; void override; void selected; void waves;
 
+    // The timeline's own floor, then each lane in its colour.
+    g.fillStyle = '#121215';
+    g.fillRect(0, RULER, width, height - RULER);
     for (const lane of lanes) {
-      g.fillStyle = 'rgba(255, 255, 255, .035)';
+      g.fillStyle = lane.fill + '1f';
       g.fillRect(0, lane.top, width, lane.height);
-      g.fillStyle = 'rgba(0, 0, 0, .35)';
+      g.fillStyle = lane.fill + '66';
+      g.fillRect(0, lane.top, width, 1);
+      g.fillStyle = 'rgba(0, 0, 0, .45)';
       g.fillRect(0, lane.top + lane.height - 1, width, 1);
+    }
+    // Gaps between video clips: hatched, so empty space reads as empty.
+    const video = lanes.find((l) => l.id === 'V1');
+    if (video && project.clips.length) {
+      const spans = project.clips.map((c) => [c.start, c.end]).sort((a, b) => a[0] - b[0]);
+      let tail = 0;
+      const hole = (a: number, b: number) => {
+        const x0 = Math.max(0, x(a)), x1 = Math.min(width, x(b));
+        if (x1 - x0 < 2) return;
+        g.save();
+        g.beginPath(); g.rect(x0, video.top + 2, x1 - x0, video.height - 4); g.clip();
+        g.fillStyle = 'rgba(0, 0, 0, .35)'; g.fillRect(x0, video.top + 2, x1 - x0, video.height - 4);
+        g.strokeStyle = 'rgba(255, 255, 255, .09)'; g.lineWidth = 1;
+        for (let hx = x0 - video.height; hx < x1; hx += 8) { g.beginPath(); g.moveTo(hx, video.top + video.height); g.lineTo(hx + video.height, video.top); g.stroke(); }
+        g.restore();
+      };
+      for (const [a, b] of spans) { if (a - tail > 0.02) hole(tail, a); tail = Math.max(tail, b); }
     }
     const bottom = lanes.length ? lanes[lanes.length - 1].top + lanes[lanes.length - 1].height : RULER;
 
@@ -281,6 +308,7 @@
     if (found) return;
     selected = null;
     gesture = { kind: 'scrub' };
+    scrubbing = true; tipX = px;
     playhead = Math.min(duration, timeAt(px));
   }
 
@@ -289,10 +317,10 @@
     const { px, py } = local(event);
     if (!gesture) {
       const found = hit(px, py);
-      hoverCursor = tool === 'blade' && found ? 'crosshair' : !found?.item.id ? 'text' : found.handle === 'body' ? 'grab' : 'ew-resize';
+      hoverCursor = tool === 'blade' && found ? 'crosshair' : !found?.item.id ? 'default' : found.handle === 'body' ? 'grab' : 'ew-resize';
       return;
     }
-    if (gesture.kind === 'scrub') { playhead = Math.min(duration, timeAt(px)); return; }
+    if (gesture.kind === 'scrub') { tipX = px; playhead = Math.min(duration, timeAt(px)); return; }
     if (!gesture.moved && Math.abs(px - gesture.originX) < 3) return;
     gesture.moved = true;
     const mine = (gesture.seq = ++seq);
@@ -307,10 +335,21 @@
   function up() {
     const g = gesture;
     gesture = null;
+    scrubbing = false;
     if (g?.kind === 'drag' && g.moved && override && same(override.id, g.id)) {
       onedit({ op: 'times', item: g.id, start: override.start, end: override.end });
     }
     override = null;
+  }
+
+  function context(event: MouseEvent) {
+    event.preventDefault();
+    if (!project) return;
+    const rect = canvas!.getBoundingClientRect();
+    const px = event.clientX - rect.left, py = event.clientY - rect.top;
+    const found = hit(px, py);
+    if (found?.item.id) selected = found.item.id;
+    oncontext?.({ x: event.clientX, y: event.clientY, at: timeAt(px), item: found?.item.id ?? null });
   }
 
   function wheel(event: WheelEvent) {
@@ -341,7 +380,7 @@
   <div class="heads">
     <div style:height="{RULER}px"></div>
     {#each lanes as lane (lane.id)}
-      <div class="head" style:height="{lane.height}px"><b>{lane.id}</b><span>{lane.name}</span></div>
+      <div class="head" style:height="{lane.height}px" style:--lane={lane.fill}><b>{lane.id}</b><span>{lane.name}</span></div>
     {/each}
   </div>
   <div class="area" role="region" aria-label="Timeline drop area" bind:clientWidth={width} bind:clientHeight={height}
@@ -357,7 +396,9 @@
       onpointerup={up}
       onpointercancel={up}
       onwheel={wheel}
+      oncontextmenu={context}
     ></canvas>
+    {#if scrubbing && project}<div class="tip mono" style:left="{Math.min(Math.max(tipX, 48), Math.max(48, width - 48))}px">{timecode(playhead, project.fps)}</div>{/if}
     {#if project}<div class="playhead" style:transform="translateX({Math.round(x(playhead))}px)"></div>{/if}
     {#if dropAt !== null}<div class="drop" style:left="{(dropAt - scroll) * pps}px"></div>{/if}
     {#if !project}<p class="empty">{dropAt !== null ? 'Drop to start a project with this clip' : 'No project open'}</p>{/if}
@@ -365,15 +406,16 @@
 </div>
 
 <style>
+  .tip { position: absolute; top: 2px; transform: translateX(-50%); z-index: 3; padding: 2px 8px; border-radius: 6px; background: #f2d6e0; color: #2a1018; font-size: 11px; font-weight: 600; pointer-events: none; box-shadow: 0 4px 12px rgba(0, 0, 0, .5); }
   .playhead { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #e9a2bb; box-shadow: 0 0 8px rgba(233, 162, 187, .8); pointer-events: none; will-change: transform; }
   .playhead::before { content: ''; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top: 8px solid #e9a2bb; border-bottom: 0; }
   .drop { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--rose); box-shadow: 0 0 0 3px rgba(233, 162, 187, .25); pointer-events: none; }
   .timeline { flex: 1; min-height: 0; display: flex; overflow: hidden; }
   .heads { width: 110px; flex: none; background: var(--panel-2); border-right: 1px solid var(--hair); }
-  .head { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--hair); }
-  .head b { font-size: 11px; }
+  .head { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--hair); border-left: 3px solid var(--lane); background: color-mix(in srgb, var(--lane) 16%, #18181b); }
+  .head b { font-size: 11px; min-width: 22px; padding: 1px 5px; border-radius: 4px; background: var(--lane); color: #fff; text-align: center; }
   .head span { color: var(--muted); }
-  .area { flex: 1; min-width: 0; position: relative; overflow: hidden; }
+  .area { flex: 1; min-width: 0; position: relative; overflow: hidden; background: #121215; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); pointer-events: none; }
 </style>

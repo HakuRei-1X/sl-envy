@@ -15,7 +15,27 @@ use std::{
 const QUALITY: &str = "2";
 
 /// Renders the picture at `at` seconds as a JPEG of about `width`×`height`.
+/// A spot with no video (a gap between clips, past the last cut) is black,
+/// like the export, instead of an error.
 pub fn still_jpeg(project: &Project, width: u32, height: u32, at: f64) -> Result<Vec<u8>, String> {
+    match render_still(project, width, height, at) {
+        Err(error) if error.contains("no picture") => black_jpeg(width, height),
+        other => other,
+    }
+}
+
+fn black_jpeg(width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let (width, height) = (even(width).max(2), even(height).max(2));
+    let output = media::background_ffmpeg()
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i"])
+        .arg(format!("color=c=black:s={width}x{height}:d=0.1"))
+        .args(["-frames:v", "1", "-pix_fmt", "yuvj420p", "-c:v", "mjpeg", "-q:v", QUALITY, "-f", "image2pipe", "-"])
+        .stdout(Stdio::piped()).stderr(Stdio::piped())
+        .output().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+    if output.stdout.starts_with(&[0xFF, 0xD8]) { Ok(output.stdout) } else { Err("FFmpeg returned no picture.".into()) }
+}
+
+fn render_still(project: &Project, width: u32, height: u32, at: f64) -> Result<Vec<u8>, String> {
     if project.clips.is_empty() {
         return Err("The project has no video yet.".into());
     }
