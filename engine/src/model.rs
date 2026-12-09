@@ -48,7 +48,7 @@ pub struct ChromaKey {
     pub mask: Option<ForegroundMask>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ai: Option<GameplayMatte>,
-    pub(crate) matte_preview: bool,
+    pub matte_preview: bool,
     /// 0 = RGB distance (original), 1 = chroma (YUV, ignores brightness), 2 = hue (HSV).
     #[serde(default)]
     pub algorithm: u8,
@@ -779,8 +779,7 @@ impl Project {
                 self.next_media_color = ordinal.wrapping_add(1);
                 let hue = (0.73 + ordinal as f64 * 0.618_033_988_75).fract() as f32;
                 let brightness = 0.92 - (ordinal / 12 % 4) as f32 * 0.09;
-                let rgba = eframe::egui::Color32::from(eframe::egui::ecolor::Hsva::new(hue, 0.54, brightness, 1.0));
-                let rgb = [rgba.r(), rgba.g(), rgba.b()];
+                let rgb = crate::color::from_hsv(hue, 0.54, brightness);
                 if used.insert(rgb) {
                     *color = Some(rgb);
                     break;

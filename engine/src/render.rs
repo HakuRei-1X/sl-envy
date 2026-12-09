@@ -70,7 +70,7 @@ fn ass_rgb(hex: &str, fallback: &str) -> String {
 }
 
 /// Keep word order while dividing a lyric into a two/three-row stack.
-pub(crate) fn lyric_rows(text: &str, layout: &str) -> String {
+pub fn lyric_rows(text: &str, layout: &str) -> String {
     if layout == "normal" { return ass_text(text); }
     let words: Vec<_> = text.split_whitespace().collect();
     if words.is_empty() { return String::new(); }
@@ -975,7 +975,7 @@ fn audio_filter_lines(project: &Project) -> Result<Vec<String>, String> {
 
 /// `atempo` needs values in the range 0.5..=2.0 for broad FFmpeg
 /// compatibility. Chain two equal stages for quarter-speed gameplay.
-pub(crate) fn speed_audio_filters(speed: f64) -> String {
+pub fn speed_audio_filters(speed: f64) -> String {
     if (speed-1.0).abs() < 1e-5 { return String::new(); }
     if speed < 0.5 {
         let half = speed.sqrt();
@@ -1140,7 +1140,6 @@ fn write_caption_layers(project: &Project, dir: &Path, faces: &[&str]) -> Result
 /// used to create native seekable preview sound; it does not affect [master].
 /// `Preview` may change only the *final* presentation size/format, after all
 /// picture effects and subtitle rendering have completed at export resolution.
-#[cfg(test)]
 pub fn build_graph(
     project: &Project,
     subtitles: Option<&Path>,
@@ -1551,7 +1550,7 @@ fn sample_shutter(weights: &[f64], cadence_ratio: f64) -> Vec<f64> {
     sampled
 }
 
-pub(crate) fn preview_scale(width: usize, height: usize, still: bool) -> String {
+pub fn preview_scale(width: usize, height: usize, still: bool) -> String {
     let filter = if still { "lanczos+accurate_rnd+full_chroma_int" }
         else if width.max(height) > 640 { "lanczos+accurate_rnd" }
         else { "bicubic+accurate_rnd" };
@@ -1575,7 +1574,7 @@ fn preview_prefix_to_skip(project: &Project, at: f64) -> Option<f64> {
     (start > 1.0).then_some(start)
 }
 
-pub(crate) fn paused_preview_input_seek(project: &Project, at: f64) -> Option<f64> {
+pub fn paused_preview_input_seek(project: &Project, at: f64) -> Option<f64> {
     let prefix = preview_prefix_to_skip(project, at)?;
     let clip = &project.clips[0];
     if clip.source_start != 0.0 || clip.effective_speed() != 1.0
@@ -1589,7 +1588,7 @@ pub(crate) fn paused_preview_input_seek(project: &Project, at: f64) -> Option<f6
     (seek >= 3.0).then_some(seek)
 }
 
-pub(crate) fn add_preview_inputs(cmd: &mut Command, project: &Project, input_seek: Option<f64>) {
+pub fn add_preview_inputs(cmd: &mut Command, project: &Project, input_seek: Option<f64>) {
     if let Some(seek) = input_seek {
         // Retain the preceding keyframe and its timestamps for VFR gaps.
         cmd.args(["-copyts", "-noaccurate_seek", "-ss"]).arg(format!("{seek:.6}"));
@@ -1599,10 +1598,10 @@ pub(crate) fn add_preview_inputs(cmd: &mut Command, project: &Project, input_see
 
 fn write_caption_fonts(project: &Project, directory: &Path) -> Result<Vec<&'static str>, String> {
     const FACES: [(&str, &[u8]); 4] = [
-        ("LiberationSans-Regular.ttf", include_bytes!("../assets/fonts/LiberationSans-Regular.ttf")),
-        ("LiberationSans-Italic.ttf", include_bytes!("../assets/fonts/LiberationSans-Italic.ttf")),
-        ("LiberationSans-Bold.ttf", include_bytes!("../assets/fonts/LiberationSans-Bold.ttf")),
-        ("LiberationSans-BoldItalic.ttf", include_bytes!("../assets/fonts/LiberationSans-BoldItalic.ttf")),
+        ("LiberationSans-Regular.ttf", include_bytes!("../../assets/fonts/LiberationSans-Regular.ttf")),
+        ("LiberationSans-Italic.ttf", include_bytes!("../../assets/fonts/LiberationSans-Italic.ttf")),
+        ("LiberationSans-Bold.ttf", include_bytes!("../../assets/fonts/LiberationSans-Bold.ttf")),
+        ("LiberationSans-BoldItalic.ttf", include_bytes!("../../assets/fonts/LiberationSans-BoldItalic.ttf")),
     ];
     let mut used = [false; FACES.len()];
     let mut copied = Vec::new();

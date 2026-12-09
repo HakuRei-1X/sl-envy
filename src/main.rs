@@ -1,20 +1,20 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 //! Sl-Envy native Windows editor foundation. No HTML, WebView, or local server.
+use sl_envy_engine::{clip_edit, export, fonts, keyframe, legacy, media, model, render, srt, storage};
+#[cfg(windows)]
+use sl_envy_engine::process_job;
+use beats::MarksUi;
+use effects::VideoEffectsUi;
+use encoding::SettingsUi;
 mod audio;
 mod assistant;
 mod beats;
-mod export;
-mod fonts;
 mod encoding;
 mod library;
 mod lesbia_bust;
 mod medal_preview;
 mod track_dialog;
 mod effects;
-mod keyframe;
-mod legacy;
-mod media;
-mod model;
 mod player;
 mod preview_proxy;
 #[cfg(windows)]
@@ -22,17 +22,11 @@ mod source_preview;
 mod program_monitor;
 #[cfg(windows)]
 mod startup;
-#[cfg(windows)]
-mod render;
-mod srt;
-mod storage;
 mod prefs;
 mod blobs;
 mod recovery;
 mod slow;
 mod transcribe;
-#[cfg(windows)]
-mod process_job;
 mod viewport;
 mod timeline_wave;
 mod palette;
@@ -44,7 +38,6 @@ mod chroma_editor;
 mod gameplay_ai;
 mod workspace_ui;
 mod bar_edit;
-mod clip_edit;
 mod timeline_edit;
 mod filmstrip;
 mod waveform;

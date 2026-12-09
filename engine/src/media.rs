@@ -72,7 +72,7 @@ fn parse_duration(header: &str) -> Option<f64> {
 
 /// Input-side preview seeks can preserve the graph's original time base only
 /// when both the demuxer and the first decoded video frame start at zero.
-pub(crate) fn zero_origin_video_duration(probe: &str) -> Option<f64> {
+pub fn zero_origin_video_duration(probe: &str) -> Option<f64> {
     let container_start = probe.lines().find(|line| line.trim_start().starts_with("Duration:"))?
         .split_once("start:")?.1.split(',').next()?.trim().parse::<f64>().ok()?;
     let first_pts = probe.lines()

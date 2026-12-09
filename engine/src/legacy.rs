@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn reads_an_actual_legacy_archive_without_modifying_it() {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/legacy_text_image.lyricsproj");
+            .join("../tests/fixtures/legacy_text_image.lyricsproj");
         let dir = std::env::temp_dir().join(format!(
             "sl_envy_legacy_fixture_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

@@ -4,7 +4,11 @@ version = "0.8.6"
 edition = "2021"
 description = "Sl-Envy native Windows editor foundation, using Rust UI and FFmpeg"
 
+[workspace]
+members = ["engine"]
+
 [dependencies]
+sl-envy-engine = { path = "engine" }
 tempfile = "3"
 eframe = { version = "=0.33.3", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 rfd = "=0.15.4"

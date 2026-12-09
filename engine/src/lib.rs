@@ -1,0 +1,19 @@
+//! The Sl-Envy engine: everything that is not drawing the editor. The egui app
+//! uses it today and a Tauri app can use it the same way.
+pub mod beats;
+pub mod clip_edit;
+pub mod color;
+pub mod effects;
+pub mod encoding;
+pub mod export;
+pub mod fonts;
+pub mod keyframe;
+pub mod legacy;
+pub mod media;
+pub mod model;
+#[cfg(windows)]
+pub mod process_job;
+pub mod render;
+pub mod slow;
+pub mod srt;
+pub mod storage;

@@ -1,7 +1,7 @@
 use std::{mem::size_of_val, os::windows::io::{FromRawHandle, IntoRawHandle, OwnedHandle}};
 use windows::{core::PCWSTR, Win32::System::{JobObjects::*, Threading::GetCurrentProcess}};
 
-pub(crate) fn contain_children() -> windows::core::Result<()> {
+pub fn contain_children() -> windows::core::Result<()> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     // The unnamed handle is non-inheritable. Assignment before any spawning also
