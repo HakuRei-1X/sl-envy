@@ -1372,10 +1372,13 @@ impl NativeEditor {
         };
         egui::ScrollArea::vertical().id_salt("media_pool_dock_scroll")
             .auto_shrink([false, false]).show_viewport(ui, |ui, viewport| {
+                // Thumbnail grid: tiles flow left to right and wrap, like a bin view.
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
+                let _ = ui.horizontal_wrapped(|ui| {
                 if matches!(self.media_filter, 0 | 1) {
                     for (index, clip) in self.project.clips.iter().enumerate().filter(|(_, clip)| matches(&clip.name)) {
                         let summary = format!("{}×{} · {:.0} fps", clip.width, clip.height, clip.fps);
-                        if follow_selection(workspace_ui::asset_card(ui, &clip.name, &summary, self.selected_clip == Some(index),
+                        if follow_selection(workspace_ui::asset_tile(ui, &clip.name, &summary, self.selected_clip == Some(index),
                             |painter, bounds| self.filmstrips.paint(painter, clip, bounds, 185)), (0, index)) {
                             self.selected_clip = Some(index);
                             tab = Some(Inspector::Edit);
@@ -1387,7 +1390,7 @@ impl NativeEditor {
                     if let Some(path) = &self.project.song {
                         let name = path.file_name().unwrap_or_default().to_string_lossy();
                         if matches(&name) {
-                            if follow_selection(workspace_ui::asset_card(ui, &name, "Main song",
+                            if follow_selection(workspace_ui::asset_tile(ui, &name, "Main song",
                                 self.inspector == Inspector::Audio && self.selected_audio.is_none(),
                                 |p, rect| asset_icon(p, rect, "A")), (2, 0)) {
                                 self.selected_audio = None;
@@ -1399,7 +1402,7 @@ impl NativeEditor {
                     for (index, track) in self.project.audio_tracks.iter().enumerate().filter(|(_, track)| matches(&track.name)) {
                         let summary = format!("Starts at {}{}", srt::short_timecode(track.start),
                             if track.muted { " · Muted" } else { "" });
-                        if follow_selection(workspace_ui::asset_card(ui, &track.name, &summary, self.selected_audio == Some(index),
+                        if follow_selection(workspace_ui::asset_tile(ui, &track.name, &summary, self.selected_audio == Some(index),
                             |p, rect| asset_icon(p, rect, "A")), (1, index)) {
                             self.selected_audio = Some(index);
                             tab = Some(Inspector::Audio);
@@ -1410,7 +1413,7 @@ impl NativeEditor {
                 if matches!(self.media_filter, 0 | 3) {
                     for (index, image) in self.project.images.iter().enumerate().filter(|(_, image)| matches(&image.name)) {
                         let summary = format!("Overlay · {:.1}s", image.start);
-                        if follow_selection(workspace_ui::asset_card(ui, &image.name, &summary, self.selected_image == Some(index),
+                        if follow_selection(workspace_ui::asset_tile(ui, &image.name, &summary, self.selected_image == Some(index),
                             |p, rect| asset_icon(p, rect, "IMG")), (3, index)) {
                             self.selected_image = Some(index);
                             tab = Some(Inspector::Image);
@@ -1418,6 +1421,7 @@ impl NativeEditor {
                         shown += 1;
                     }
                 }
+                }).response.rect.height();
                 if shown == 0 {
                     let message = if query.is_empty() { "No media in this view." } else { "No media matches your search." };
                     ui.label(RichText::new(message).small().color(TEXT));
@@ -1536,43 +1540,59 @@ impl NativeEditor {
                             let start = self.project.clip_starts().nth(i).unwrap_or_default();
                             let clip = &mut self.project.clips[i];
                             ui.label(RichText::new(format!("V{}  ·  {}×{}  ·  {:.0} fps", clip.track.min(7) + 1, clip.width, clip.height, clip.fps)).small().color(TEXT));
-                            ui.separator();
-                            workspace_ui::eyebrow(ui, "TIMELINE & SOURCE");
                             let mut pinned = clip.timeline_start.is_some();
-                            if ui.checkbox(&mut pinned, "Custom timeline position").changed() {
-                                clip.timeline_start = pinned.then_some(start);
-                                changed = true;
-                            }
-                            if let Some(at) = &mut clip.timeline_start {
-                                changed |= ui.add(egui::DragValue::new(at).speed(0.05)
-                                    .range(0.0..=36000.0).prefix("Start: ").suffix(" s")).changed();
-                                changed |= ui.add(egui::DragValue::new(&mut clip.track)
-                                    .prefix("Video track: ")).changed();
-                            } else if clip.track != 0 {
-                                clip.track = 0;
-                                changed = true;
-                            }
-                            ui.add_space(4.0);
-                            workspace_ui::eyebrow(ui, "Playback");
-                            changed |= ui.add(crate::workspace_ui::compact_slider(&mut clip.speed, 0.25..=2.0, |s| s
-                                .text("Speed").suffix("×"))).changed();
-                            changed |= ui.checkbox(&mut clip.muted,"Mute this clip's audio").changed();
-                            let length = clip.duration();
-                            changed |= ui.add(crate::workspace_ui::compact_slider(&mut clip.fade_in, 0.0..=length, |s| s.text("Fade in (s)"))).changed();
-                            changed |= ui.add(crate::workspace_ui::compact_slider(&mut clip.fade_out, 0.0..=length, |s| s.text("Fade out (s)"))).changed();
-                            ui.add_space(4.0);
-                            workspace_ui::eyebrow(ui, "SOURCE RANGE");
-                            let (source_end, source_start) = (clip.source_end, clip.source_start);
-                            ui.columns(2, |cols| {
-                                cols[0].label(RichText::new("In").size(11.0).color(TEXT_DIM));
-                                changed |= cols[0].add(egui::DragValue::new(&mut clip.source_start)
-                                    .speed(0.05).range(0.0..=source_end-0.01).suffix(" s")).changed();
-                                cols[1].label(RichText::new("Out").size(11.0).color(TEXT_DIM));
-                                changed |= cols[1].add(egui::DragValue::new(&mut clip.source_end)
-                                    .speed(0.05).range(source_start+0.01..=36000.0).suffix(" s")).changed();
+                            let (moved, _) = workspace_ui::section(ui, "Position", Some(&mut pinned), true, |ui| {
+                                let mut changed = false;
+                                if let Some(at) = &mut clip.timeline_start {
+                                    ui.columns(2, |cols| {
+                                        cols[0].label(RichText::new("Start").size(11.0).color(TEXT_DIM));
+                                        changed |= cols[0].add(egui::DragValue::new(at).speed(0.05).range(0.0..=36000.0).suffix(" s")).changed();
+                                        cols[1].label(RichText::new("Video track").size(11.0).color(TEXT_DIM));
+                                        changed |= cols[1].add(egui::DragValue::new(&mut clip.track).prefix("V")).changed();
+                                    });
+                                } else {
+                                    ui.label(RichText::new("Follows the previous clip. Switch on to place it freely.").size(11.0).color(TEXT_DIM));
+                                }
+                                changed
                             });
-                            ui.label(RichText::new(format!("Length on timeline  {:.2} s", clip.duration())).size(11.0).color(TEXT_DIM));
-                            ui.add_space(6.0);
+                            if moved {
+                                clip.timeline_start = pinned.then_some(start);
+                                if !pinned { clip.track = 0; }
+                                changed = true;
+                            }
+                            changed |= workspace_ui::section(ui, "Speed", None, true, |ui| {
+                                ui.add(crate::workspace_ui::compact_slider(&mut clip.speed, 0.25..=2.0, |s| s.text("Speed").suffix("×"))).changed()
+                                    | ui.checkbox(&mut clip.muted, "Mute this clip's audio").changed()
+                            }).1.unwrap_or(false);
+                            let length = clip.duration();
+                            let mut fades = clip.fade_in > 0.0 || clip.fade_out > 0.0;
+                            let fades_open = fades;
+                            let (faded, fade_edit) = workspace_ui::section(ui, "Fade", Some(&mut fades), fades_open, |ui| {
+                                ui.add(crate::workspace_ui::compact_slider(&mut clip.fade_in, 0.0..=length, |s| s.text("Fade in (s)"))).changed()
+                                    | ui.add(crate::workspace_ui::compact_slider(&mut clip.fade_out, 0.0..=length, |s| s.text("Fade out (s)"))).changed()
+                            });
+                            if faded {
+                                let amount = if fades { (0.5f64).min(length / 4.0) as _ } else { 0.0 };
+                                clip.fade_in = amount;
+                                clip.fade_out = amount;
+                                changed = true;
+                            }
+                            changed |= fade_edit.unwrap_or(false);
+                            let (source_end, source_start) = (clip.source_end, clip.source_start);
+                            changed |= workspace_ui::section(ui, "Source range", None, true, |ui| {
+                                let mut changed = false;
+                                ui.columns(2, |cols| {
+                                    cols[0].label(RichText::new("In").size(11.0).color(TEXT_DIM));
+                                    changed |= cols[0].add(egui::DragValue::new(&mut clip.source_start)
+                                        .speed(0.05).range(0.0..=source_end-0.01).suffix(" s")).changed();
+                                    cols[1].label(RichText::new("Out").size(11.0).color(TEXT_DIM));
+                                    changed |= cols[1].add(egui::DragValue::new(&mut clip.source_end)
+                                        .speed(0.05).range(source_start+0.01..=36000.0).suffix(" s")).changed();
+                                });
+                                ui.label(RichText::new(format!("Length on timeline  {:.2} s", clip.duration())).size(11.0).color(TEXT_DIM));
+                                changed
+                            }).1.unwrap_or(false);
+                            ui.add_space(8.0);
                             if ui.add(egui::Button::new(RichText::new("Delete clip").color(Color32::from_rgb(240, 120, 110)))
                                 .fill(Color32::from_rgb(52, 30, 32)).stroke((1.0, Color32::from_rgb(92, 46, 48)))).clicked() {
                                 self.project.clips.remove(i);
@@ -1591,9 +1611,9 @@ impl NativeEditor {
                         }
                     }
                     if self.selected_clip.is_none() { ui.label("Select a clip on the timeline to edit its settings."); }
-                    ui.collapsing("Timed speed", |ui| {
-                        changed |= slow::controls(ui, &mut self.project, self.playhead);
-                    });
+                    changed |= workspace_ui::section(ui, "Timed speed", None, false, |ui| {
+                        slow::controls(ui, &mut self.project, self.playhead)
+                    }).1.unwrap_or(false);
                 }
                 Inspector::Audio => {
                     let track_name = self.selected_audio.and_then(|i| self.project.audio_tracks.get(i))
@@ -1972,16 +1992,6 @@ impl NativeEditor {
             .frame(workspace_ui::dock_frame(egui::Margin::symmetric(9, 6))).show(ctx, |ui| {
             self.chat.work_regions[0] = Some(ui.max_rect());
             ui.set_min_height(ui.available_height());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Timeline").size(12.0).strong());
-                if total==0.0 {ui.label(RichText::new("Add a video to start editing.").size(11.0).color(TEXT_DIM));}
-                else {
-                    let (clips,lines)=(self.project.clips.len(),self.project.lyrics.len());
-                    ui.label(RichText::new(format!("{clips} clip{} · {lines} lyric line{}",if clips==1{""}else{"s"},if lines==1{""}else{"s"})).size(11.0).color(TEXT));
-                }
-                self.transport_bar(ui, ctx, self.project.duration());
-            });
-            ui.separator();
             let duration = total.max(trim_space.unwrap_or_default()).max(0.1);
             let fraction=(self.playhead/duration).clamp(0.0,1.0);
             ui.horizontal(|ui| {

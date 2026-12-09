@@ -27,7 +27,7 @@ impl NativeEditor {
         let duration = self.project.duration();
         if !self.fullscreen_preview {
         ui.horizontal(|ui| {
-            workspace_ui::eyebrow(ui, "PROGRAM");
+            ui.label(RichText::new("Timeline Viewer").size(12.0).strong());
             if ui.available_width() > 330.0 && !self.project.clips.is_empty() {
                 ui.label(RichText::new(format!("{}×{}  ·  {:.2} fps", self.project.export_width,
                     self.project.export_height, self.project.fps)).small().color(TEXT));
@@ -49,16 +49,15 @@ impl NativeEditor {
 
         let empty = self.frame.is_none() && duration == 0.0;
         let show_status = self.status != "Ready. Add a video to begin.";
-        let monitor_transport = self.focus_preview || self.fullscreen_preview || !self.inspector.has_timeline();
+        let monitor_transport = true;
         let footer_height = if empty {
             if self.fullscreen_preview { 44.0 } else if show_status { 24.0 } else { 0.0 }
-        } else if monitor_transport { 110.0 } else { 65.0 };
+        } else if monitor_transport { if show_status { 84.0 } else { 62.0 } } else { 65.0 };
         let stage_height = (ui.available_height() - footer_height).max(34.0);
         let (stage, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_height), egui::Sense::hover());
         let p = ui.painter_at(stage);
         if empty { ui.painter().rect_filled(stage, 0, Color32::BLACK); } else {
-        workspace_ui::raised_surface(ui.painter(), stage, 13, BG,
-            Color32::from_gray(34), Color32::from_gray(40));
+        ui.painter().rect_filled(stage, 0, BG);
         }
         let aspect = if duration > 0.0 {
             self.project.export_width.max(1) as f32 / self.project.export_height.max(1) as f32

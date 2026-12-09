@@ -352,6 +352,50 @@ pub fn eyebrow(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(11.0).strong().color(TEXT_DIM));
 }
 
+/// Inspector section, Resolve style: a full-width header band with a
+/// chevron, the title and an optional on/off switch. Clicking the band folds
+/// the body; the open state is remembered per section.
+pub fn section<R>(ui: &mut egui::Ui, title: &str, enabled: Option<&mut bool>, default_open: bool,
+    body: impl FnOnce(&mut egui::Ui) -> R) -> (bool, Option<R>) {
+    let id = ui.make_persistent_id(("inspector_section", title));
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    let full = ui.max_rect();
+    let (band, header) = ui.allocate_exact_size(egui::vec2(full.width(), 30.0), egui::Sense::click());
+    let band = egui::Rect::from_x_y_ranges(full.x_range(), band.y_range());
+    let hover = ui.ctx().animate_bool_responsive(header.id.with("hover"), header.hovered());
+    let painter = ui.painter();
+    painter.rect_filled(band, 0, HEADER.lerp_to_gamma(Color32::from_gray(52), hover * 0.5));
+    painter.line_segment([band.left_top(), band.right_top()], (1.0, SEAM));
+    let openness = state.openness(ui.ctx());
+    let chevron = egui::pos2(band.left() + 14.0, band.center().y);
+    let turn = egui::emath::Rot2::from_angle(-std::f32::consts::FRAC_PI_2 * (1.0 - openness));
+    let points = [(-4.0, -2.0), (0.0, 2.5), (4.0, -2.0)].map(|(x, y)| chevron + turn * egui::vec2(x, y));
+    painter.add(egui::Shape::line(points.to_vec(), (1.5, TEXT_DIM)));
+    painter.text(egui::pos2(band.left() + 26.0, band.center().y), egui::Align2::LEFT_CENTER, title,
+        egui::FontId::proportional(12.5), TEXT);
+    let mut toggled = false;
+    if let Some(on) = enabled {
+        let track = egui::Rect::from_center_size(egui::pos2(band.right() - 24.0, band.center().y), egui::vec2(28.0, 15.0));
+        let switch = ui.interact(track.expand(4.0), id.with("switch"), egui::Sense::click());
+        switch.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, title));
+        if switch.clicked() { *on = !*on; toggled = true; }
+        let t = ui.ctx().animate_bool_responsive(id.with("switch_anim"), *on);
+        let painter = ui.painter();
+        painter.rect_filled(track, 7.5, Color32::from_gray(62).lerp_to_gamma(accent(), t));
+        let knob = egui::pos2(egui::lerp(track.left() + 7.5..=track.right() - 7.5, t), track.center().y);
+        painter.circle_filled(knob, 5.5, Color32::WHITE);
+    }
+    if header.clicked() && !toggled { state.toggle(ui); }
+    header.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let inner = state.show_body_unindented(ui, |ui| {
+        ui.add_space(6.0);
+        let r = body(ui);
+        ui.add_space(6.0);
+        r
+    });
+    (toggled, inner.and_then(|i| Some(i.inner)))
+}
+
 pub(crate) fn ambient_motion_enabled(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp::<bool>(egui::Id::new("ambient_motion")).unwrap_or(false))
 }
@@ -725,6 +769,35 @@ pub fn asset_card(ui: &mut egui::Ui, title: &str, summary: &str, selected: bool,
         layout.wrap.max_rows = 1;
         layout.wrap.break_anywhere = true;
         painter.galley(egui::pos2(x, bounds.top() + y), painter.layout_job(layout), color);
+    }
+    response.on_hover_text(format!("{title}\n{summary}"))
+}
+
+/// Bin-view tile: a 16:9 thumbnail with the name and a detail line beneath.
+/// Two tiles per row in a normal pool, three when it is wide.
+pub fn asset_tile(ui: &mut egui::Ui, title: &str, summary: &str, selected: bool,
+    thumbnail: impl FnOnce(&egui::Painter, egui::Rect)) -> egui::Response {
+    let full = ui.max_rect().width();
+    let gap = ui.spacing().item_spacing.x;
+    let columns = if full >= 360.0 { 3.0 } else { 2.0 };
+    let width = ((full - gap * (columns - 1.0)) / columns).floor().max(60.0);
+    let thumb_height = (width * 9.0 / 16.0).round();
+    let (bounds, response) = ui.allocate_exact_size(egui::vec2(width, thumb_height + 36.0), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title));
+    let painter = ui.painter_at(bounds.expand(3.0));
+    let hover = ui.ctx().animate_bool_responsive(response.id.with("hover"), response.hovered());
+    let chosen = ui.ctx().animate_bool_responsive(response.id.with("selected"), selected || response.has_focus());
+    let thumb = egui::Rect::from_min_size(bounds.min, egui::vec2(width, thumb_height));
+    painter.rect_filled(thumb, 3, BG);
+    thumbnail(&painter.with_clip_rect(thumb), thumb);
+    if hover > 0.0 { painter.rect_filled(thumb, 3, fade(Color32::from_white_alpha(18), hover)); }
+    let ring = BORDER.lerp_to_gamma(Color32::from_gray(150), hover * 0.6).lerp_to_gamma(accent(), chosen);
+    painter.rect_stroke(thumb, 3, (if chosen > 0.0 { 2.0 } else { 1.0 }, ring), egui::StrokeKind::Outside);
+    for (text, size, color, y) in [(title, 12.0, TEXT, 4.0), (summary, 10.5, TEXT_DIM, 20.0)] {
+        let mut layout = egui::text::LayoutJob::simple(text.into(), egui::FontId::proportional(size), color, width);
+        layout.wrap.max_rows = 1;
+        layout.wrap.break_anywhere = true;
+        painter.galley(egui::pos2(bounds.left(), thumb.bottom() + y), painter.layout_job(layout), color);
     }
     response.on_hover_text(format!("{title}\n{summary}"))
 }
