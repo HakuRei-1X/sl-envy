@@ -232,6 +232,74 @@ pub struct Style {
     /// Fade time of each word or letter, in milliseconds.
     pub reveal_fade_ms: f32,
     pub reveal_out: bool,
+    /// Stackable text effects on top of the look above.
+    pub fx: TextFx,
+}
+
+/// Text and lyric effects. Every one is off at its default, and any mix
+/// can be stacked. All are drawn by the shared subtitle pass, so the preview
+/// and the export match.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextFx {
+    /// "none", "blur_in", "scale_pop", "word_pop".
+    pub entrance: String,
+    /// Glow flicker like a failing neon tube, 0 to 100.
+    pub flicker: f32,
+    /// Glow and size pulse on each beat of the music, 0 to 100.
+    pub beat_pulse: f32,
+    /// Karaoke sweep: words fill with this color as they are sung.
+    pub karaoke: bool,
+    pub karaoke_color: String,
+    /// Glitch: RGB split distance, jitter, scanlines, wave (0 to 100 each).
+    pub rgb_split: f32,
+    pub jitter: f32,
+    pub scanlines: f32,
+    pub wave: f32,
+    /// "solid", "gradient" or "chrome".
+    pub fill: String,
+    pub gradient_top: String,
+    pub gradient_bottom: String,
+    /// Slow 3D turn across the line, 0 to 100.
+    pub drift_3d: f32,
+}
+
+impl Default for TextFx {
+    fn default() -> Self {
+        Self { entrance: "none".into(), flicker: 0.0, beat_pulse: 0.0, karaoke: false, karaoke_color: "#ff4fd8".into(),
+            rgb_split: 0.0, jitter: 0.0, scanlines: 0.0, wave: 0.0, fill: "solid".into(),
+            gradient_top: "#ffd36e".into(), gradient_bottom: "#ff3c8e".into(), drift_3d: 0.0 }
+    }
+}
+
+/// Text effect presets: (name, what it sets).
+pub const TEXT_FX_PRESETS: [&str; 12] = ["Neon sign", "Karaoke", "Glitch", "Chrome", "Gradient", "Video in text",
+    "Blur in", "Scale pop", "Typewriter", "Word pop", "3D drift", "Clear effects"];
+
+impl Style {
+    /// Stacks a preset onto the current style; "Clear effects" removes all.
+    pub fn apply_text_fx(&mut self, name: &str) {
+        let fx = &mut self.fx;
+        match name {
+            "Neon sign" => { self.glow = true; self.glow_size = self.glow_size.max(6.0); self.glow_opacity = 90.0; self.outline_enabled = true; self.outline = self.outline.max(2.0); fx.flicker = 35.0; }
+            "Karaoke" => { fx.karaoke = true; }
+            "Glitch" => { fx.rgb_split = 45.0; fx.jitter = 40.0; fx.scanlines = 35.0; }
+            "Chrome" => { fx.fill = "chrome".into(); self.outline_enabled = true; self.outline = self.outline.max(2.5); self.outline_color = "#1b1d22".into(); self.shadow = self.shadow.max(2.0); }
+            "Gradient" => { fx.fill = "gradient".into(); }
+            "Video in text" => { self.letter_fill = 0.0; self.outline_enabled = true; self.outline = self.outline.max(4.0); self.bold = true; self.size = self.size.max(72.0); }
+            "Blur in" => { fx.entrance = "blur_in".into(); }
+            "Scale pop" => { fx.entrance = "scale_pop".into(); }
+            "Typewriter" => { self.reveal = "letter".into(); self.reveal_order = "seq".into(); self.reveal_fade_ms = 1.0; self.reveal_span = 70.0; }
+            "Word pop" => { fx.entrance = "word_pop".into(); self.reveal = "word".into(); self.reveal_order = "seq".into(); self.reveal_fade_ms = 120.0; self.reveal_span = 60.0; }
+            "3D drift" => { fx.drift_3d = 50.0; }
+            _ => {
+                let word_pop = fx.entrance == "word_pop";
+                *fx = TextFx::default();
+                self.letter_fill = 100.0;
+                if self.reveal == "letter" || word_pop { self.reveal = "none".into(); }
+            }
+        }
+    }
 }
 
 impl Default for Style {
@@ -246,7 +314,7 @@ impl Default for Style {
             panel_width_pct: 76.0, panel_height_pct: 40.0, panel_opacity: 95.0,
             layout: "normal".into(), animation: "none".into(), animation_seconds: 0.45, fade_ms: 0,
             reveal: "none".into(), reveal_order: "seq".into(), reveal_span: 60.0,
-            reveal_fade_ms: 250.0, reveal_out: false }
+            reveal_fade_ms: 250.0, reveal_out: false, fx: TextFx::default() }
     }
 }
 

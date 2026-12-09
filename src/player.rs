@@ -84,7 +84,7 @@ fn fit_preview(project: &Project, (long, short): (f64, f64)) -> (usize, usize) {
 
 fn preview_adjustments(project: &Project) -> impl Iterator<Item = &crate::effects::Adjustment> + Clone {
     project.adjustments.iter().filter(|adjustment| {
-        project.show_adjustments && !adjustment.filters(project.export_height).is_empty()
+        project.show_adjustments && !adjustment.filters(project.export_width, project.export_height).is_empty()
     })
 }
 

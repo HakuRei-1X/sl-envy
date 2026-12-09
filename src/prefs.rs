@@ -15,8 +15,8 @@ pub const ACCENTS: [(&str, Color32); 6] = [
 ];
 
 const START_PAGES: [&str; 6] = ["Media", "Edit", "Audio", "Lyrics", "Look", "Deliver"];
-const MODELS: [(&str, &str); 7] = [("Automatic", ""), ("Tiny", "tiny"), ("Base", "base"), ("Small", "small"),
-    ("Medium", "medium"), ("Large v3 Turbo", "large-v3-turbo"), ("Large v3", "large-v3")];
+const MODELS: [(&str, &str); 5] = [("Automatic", ""), ("Tiny", "tiny"), ("Base", "base"), ("Small", "small"),
+    ("Large v3 Turbo", "large-v3-turbo")];
 const CAPTION_MODES: [(&str, &str); 3] = [("Impact", "impact"), ("Word", "word"), ("Line", "line")];
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]

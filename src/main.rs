@@ -2075,9 +2075,28 @@ impl NativeEditor {
                 let beat_source = beats::Source::active(&self.project, self.selected_audio);
                 crate::workspace_ui::menu_button(ui, "Beats", |ui| {
                     self.beat_markers.toolbar(ui, beat_source.as_ref(), &self.project);
+                    let has_beats = !beats::timeline_beats(&self.project).is_empty();
+                    ui.separator();
+                    for (code, label, tip) in [(1u8, "Cut on every beat", "Splits the video on each beat from the playhead on"),
+                        (2, "Cut every 2 beats", "Splits on every second beat from the playhead on"),
+                        (3, "Snap cuts to beats", "Moves each existing cut onto the nearest beat")] {
+                        if ui.add_enabled(has_beats, workspace_ui::action(label)).on_hover_text(tip)
+                            .on_disabled_hover_text("Detect beats first").clicked() {
+                            ui.data_mut(|d| d.insert_temp(egui::Id::new("beat_cut_action"), code));
+                            ui.close();
+                        }
+                    }
                 });
                 };
                 if wide { extras(ui); } else { crate::workspace_ui::menu_button(ui, "More", extras); }
+                if let Some(code) = ui.data_mut(|d| d.remove_temp::<u8>(egui::Id::new("beat_cut_action"))) {
+                    let changed = match code {
+                        1 => beats::cut_on_beats(&mut self.project, 1, self.playhead),
+                        2 => beats::cut_on_beats(&mut self.project, 2, self.playhead),
+                        _ => beats::snap_cuts_to_beats(&mut self.project),
+                    };
+                    if changed > 0 { self.modified(ctx); }
+                }
             });
             let animate_facets = workspace_ui::ambient_motion_enabled(ctx);
             if total<=0.0 {

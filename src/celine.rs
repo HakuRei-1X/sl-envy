@@ -185,6 +185,13 @@ pub(crate) const FEATURES: &[Feature] = &[
     f("Caption length", "Preferences", "caption length impact word line", "Impact phrases, single words or full lines.", Prefs("Lyrics", "Caption length")),
     f("Autosave interval", "Preferences", "autosave interval minutes", "How often drafts autosave.", Prefs("Saving & export", "Autosave every")),
     f("AI model for Céline", "Preferences", "ai model own ai ollama gguf server api", "Which AI Céline uses for open-ended requests: built-in, your own model file, or your own server.", Prefs("AI assistant", "Envy uses")),
+    // Edit-style research effects
+    f("Grade looks", "Look", "look grade 4k contrast purple neon teal orange red black color pop isolation", "One-click grades: 4K contrast, Purple neon, Teal & orange, Red & black, Color pop. Ask me: \"give it a teal and orange look\".", Open(I::VideoFx, "Looks")),
+    f("Neon edges", "Look", "neon edges outline glow edges trace", "Traces edges and makes them glow (wide, medium and core), with rainbow and beat pulse options.", Open(I::VideoFx, "Neon edges")),
+    f("Impacts", "Look", "impact flash zoom punch shake hit", "Impact hit, flash, zoom punch and shake at the playhead or on every beat. Ask me: \"add a zoom punch on the beat\".", Open(I::VideoFx, "Impacts")),
+    f("Velocity ramp", "Clip", "velocity speed ramp fast slow", "Fast in, slow motion on the hit, fast out. Ask me: \"velocity ramp at 0:12\".", Open(I::Edit, "Velocity ramp at playhead")),
+    f("Beat-synced cuts", "Timeline", "beat sync cut on the beat snap cuts", "Cuts on every beat or every 2 beats, or snaps existing cuts to the beat. Ask me: \"cut to the beat\".", Open(I::Edit, "Beats")),
+    f("Text effects", "Look", "text effects karaoke glitch chrome gradient typewriter word pop blur in neon text 3d video in text scanlines wave", "Stackable text effects with presets and sliders. Ask me: \"make the captions karaoke\" or \"glitch the text\".", Open(I::Style, "Text effects")),
     // Céline workflows
     f("Make a promo", "Céline", "promo highlight teaser trailer reel short clip vertical promo", "Ask: \"Make a 30-second vertical promo from this interview. Open with the strongest quote, add captions, and lower the music under dialogue.\"", Ask("promo")),
     f("Find a spoken moment", "Céline", "find search where say said mention talk", "Ask: \"find where they talk about the launch\". I search the transcript and jump there.", Ask("find")),
@@ -389,6 +396,13 @@ enum Step {
     MusicVolume(f32),
     CloseGaps,
     Seek(f64),
+    NeedBeats,
+    Look(&'static str),
+    NeonEdges,
+    Impact(&'static str, bool),
+    VelocityRamp(f64),
+    BeatCut(u8),
+    TextFx(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -401,6 +415,7 @@ struct Job {
     current: Option<(u64, Step)>,
     next_at: Instant,
     waiting: bool,
+    waiting_beats: bool,
     transcript: Vec<Lyric>,
     quote: Option<usize>,
     picks: Vec<usize>,
@@ -830,6 +845,38 @@ fn plan(t: &str, project: &Project, playhead: f64) -> Option<(Vec<Step>, f64, St
             .unwrap_or(if has(t, &["louder", "raise", "turn up"]) { (current * 1.3).min(2.0) } else { current * 0.6 });
         steps.push(Step::MusicVolume(v.clamp(0.0, 2.0))); summary.push(format!("music volume {:.0}%", v * 100.0));
     }
+    // Research effects: looks, neon edges, impacts, velocity ramps, beat cuts, text effects.
+    for (keys, look) in [(&["4k", "high contrast", "crisp"][..], "4K contrast"), (&["purple neon", "pink neon", "purple and pink", "neon grade", "neon look"][..], "Purple neon"),
+        (&["teal and orange", "teal & orange", "teal orange", "orange and teal", "cinematic grade"][..], "Teal & orange"),
+        (&["red and black", "red & black", "red black"][..], "Red & black"), (&["color pop", "colour pop", "keep only", "color isolation", "colour isolation", "one color"][..], "Color pop")] {
+        if has(t, keys) && !has(t, &["text", "caption", "lyric"]) { steps.push(Step::Look(look)); summary.push(format!("{look} look")); break; }
+    }
+    if has(t, &["neon edge", "neon outline", "glowing edges", "neon trace"]) { steps.push(Step::NeonEdges); summary.push("neon edges".into()); }
+    let beaty = has(t, &["on the beat", "on every beat", "on beat", "each beat", "to the beat", "with the beat"]);
+    for (keys, name) in [(&["impact", "hit effect"][..], "Impact hit"), (&["flash"][..], "Flash"), (&["zoom punch", "punch zoom", "punch in", "zoom hit"][..], "Zoom punch"), (&["camera shake", "shake effect", "add shake", "screen shake"][..], "Shake")] {
+        if has(t, keys) && !has(t, &["text", "caption"]) {
+            if beaty { steps.push(Step::NeedBeats); }
+            steps.push(Step::Impact(name, beaty)); summary.push(format!("{}{}", name.to_lowercase(), if beaty { " on the beat" } else { "" }));
+        }
+    }
+    if has(t, &["velocity", "speed ramp", "ramp the speed", "ramp it"]) {
+        let at = ts.first().copied().unwrap_or(playhead);
+        steps.push(Step::VelocityRamp(at)); summary.push(format!("velocity ramp at {}", tc(at)));
+    }
+    if has(t, &["beat sync", "beat-sync", "sync to the beat", "sync cuts", "cut on the beat", "cut to the beat", "cut on every beat", "cut on beat", "cuts to the beat", "cut every 2 beats", "cut every two beats", "snap cuts", "snap the cuts"]) {
+        let kind = if has(t, &["snap"]) { 3 } else if has(t, &["2 beats", "two beats", "other beat"]) { 2 } else { 1 };
+        steps.push(Step::NeedBeats); steps.push(Step::BeatCut(kind)); summary.push("beat-synced cuts".into());
+    }
+    let text_target = has(t, &["text", "caption", "lyric", "subtitle", "title", "words"]);
+    for (keys, preset) in [(&["karaoke"][..], "Karaoke"), (&["glitch"][..], "Glitch"), (&["chrome", "metallic"][..], "Chrome"),
+        (&["gradient"][..], "Gradient"), (&["video in text", "video inside", "footage inside", "through the letters", "hollow"][..], "Video in text"),
+        (&["blur in", "blur-in"][..], "Blur in"), (&["scale pop", "pop in", "pop-in"][..], "Scale pop"), (&["typewriter", "type on", "type-on"][..], "Typewriter"),
+        (&["word pop", "word by word", "each word"][..], "Word pop"), (&["3d", "drift"][..], "3D drift"), (&["neon text", "neon caption", "neon sign", "neon lyric", "glowing text"][..], "Neon sign")] {
+        if has(t, keys) && (text_target || matches!(preset, "Karaoke" | "Typewriter" | "Video in text")) {
+            steps.push(Step::TextFx(preset)); summary.push(format!("{} text", preset.to_lowercase()));
+        }
+    }
+    if has(t, &["clear text effects", "remove text effects", "no text effects"]) { steps.push(Step::TextFx("Clear effects")); summary.push("clear text effects".into()); }
     if steps.is_empty() { return None; }
     steps.dedup();
     if steps.iter().filter(|s| matches!(s, Step::Transcript { .. })).count() > 1 {
@@ -1284,11 +1331,30 @@ impl NativeEditor {
                 let id = self.celine.runs;
                 self.celine_log(id, Worker::Celine, format!("Plan: {summary} ({} steps)", steps.len()), State::Done, Target::None);
                 self.celine.run = Some(Job { id, steps: steps.into(), draft: self.project.clone(), current: None, next_at: Instant::now(),
-                    waiting: false, transcript: Vec::new(), quote: None, picks: Vec::new(), segments: Vec::new(), seconds,
+                    waiting: false, waiting_beats: false, transcript: Vec::new(), quote: None, picks: Vec::new(), segments: Vec::new(), seconds,
                     cut_proposal: None, failed: false });
             } else { return; }
         }
         let mut run = self.celine.run.take().unwrap();
+        if run.waiting_beats {
+            if self.beat_markers.busy() {
+                ctx.request_repaint_after(Duration::from_millis(200));
+                self.celine.run = Some(run);
+                return;
+            }
+            run.waiting_beats = false;
+            run.draft.detected_beats = self.project.detected_beats.clone();
+            let (entry, _) = run.current.take().unwrap();
+            let n = crate::beats::timeline_beats(&run.draft).len();
+            if n == 0 {
+                self.fail(entry, "found no steady beat", "Beat detection found no steady rhythm in this music.");
+                run.steps.retain(|s| !matches!(s, Step::BeatCut(_)));
+                for s in run.steps.iter_mut() { if let Step::Impact(_, b) = s { *b = false; } }
+            } else {
+                self.finish(entry, State::Done, format!("found {n} beats in the music"), Target::None);
+            }
+            run.next_at = Instant::now() + Duration::from_millis(220);
+        }
         if run.waiting {
             if let Some(lines) = self.lyrics_tool.take_ready(self.import_generation) {
                 run.waiting = false;
@@ -1401,6 +1467,13 @@ impl NativeEditor {
             Step::MusicVolume(v) => (Worker::Audio, format!("setting music to {:.0}%", v * 100.0), Target::None),
             Step::CloseGaps => (Worker::Timeline, "closing video gaps".into(), Target::None),
             Step::Seek(t) => (Worker::Timeline, format!("moving the playhead to {}", tc(*t)), Target::Time(*t)),
+            Step::NeedBeats => (Worker::Audio, "finding the beats in the music".into(), Target::Control(Inspector::Edit, "Beats")),
+            Step::Look(name) => (Worker::Captions, format!("grading with the {name} look"), Target::Control(Inspector::VideoFx, "Looks")),
+            Step::NeonEdges => (Worker::Captions, "tracing neon edges".into(), Target::Control(Inspector::VideoFx, "Neon edges")),
+            Step::Impact(name, beats) => (Worker::Timeline, format!("placing {}{}", name.to_lowercase(), if *beats { " on the beats" } else { "" }), Target::Control(Inspector::VideoFx, "Impacts")),
+            Step::VelocityRamp(at) => (Worker::Timeline, format!("ramping speed around {}", tc(*at)), Target::Time(*at)),
+            Step::BeatCut(_) => (Worker::Timeline, "lining the cuts up with the beat".into(), Target::None),
+            Step::TextFx(name) => (Worker::Captions, format!("adding the {} text effect", name.to_lowercase()), Target::Control(Inspector::Style, "Text effects")),
         }
     }
 
@@ -1752,6 +1825,74 @@ impl NativeEditor {
                 let id = self.celine_propose(run.id, Worker::Timeline, &format!("Close {} gap{}", gaps.len(), if gaps.len() == 1 { "" } else { "s" }), &before, &run.draft.clone(), vec![], gaps[0].0, Target::Time(gaps[0].0));
                 self.finish(entry, State::Proposed, format!("proposed closing {} gap{}", gaps.len(), if gaps.len() == 1 { "" } else { "s" }), Target::Time(gaps[0].0));
                 if let Some(id) = id { self.link(entry, id, Some(gaps[0].0)); }
+            }
+            Step::NeedBeats => {
+                if !crate::beats::timeline_beats(&run.draft).is_empty() {
+                    let n = crate::beats::timeline_beats(&run.draft).len();
+                    self.finish(entry, State::Done, format!("found {n} beats on the timeline"), Target::None);
+                    return;
+                }
+                let path = crate::beats::Source::active(&run.draft, None).map(|s| s.path.to_owned());
+                match path {
+                    Some(path) => {
+                        if !self.beat_markers.busy() { self.beat_markers.start(ctx, &path); }
+                        run.waiting_beats = true;
+                        run.current = Some((entry, Step::NeedBeats));
+                        if let Some(e) = self.entry_mut(entry) { e.text = "detecting beats in the music…".into(); }
+                    }
+                    None => {
+                        self.fail(entry, "there is no music to find beats in", "Add a song or music track first (File > Add audio).");
+                        run.steps.retain(|s| !matches!(s, Step::BeatCut(_)));
+                        for s in run.steps.iter_mut() { if let Step::Impact(_, b) = s { *b = false; } }
+                    }
+                }
+            }
+            Step::Look(name) => {
+                let before = run.draft.clone();
+                run.draft.video_effects.apply_look(name);
+                let id = self.celine_propose(run.id, Worker::Captions, &format!("{name} look"), &before, &run.draft.clone(), vec![], self.playhead, Target::Control(Inspector::VideoFx, "Looks"));
+                self.finish(entry, if id.is_some() { State::Proposed } else { State::Done }, format!("proposed the {name} look (grade sliders stay editable)"), Target::Control(Inspector::VideoFx, "Looks"));
+                if let Some(id) = id { self.link(entry, id, Some(self.playhead)); }
+            }
+            Step::NeonEdges => {
+                let before = run.draft.clone();
+                run.draft.video_effects.edge_outline = true;
+                let id = self.celine_propose(run.id, Worker::Captions, "Neon edges", &before, &run.draft.clone(), vec![], self.playhead, Target::Control(Inspector::VideoFx, "Neon edges"));
+                self.finish(entry, if id.is_some() { State::Proposed } else { State::Done }, "proposed neon edges: wide, medium and core glow", Target::Control(Inspector::VideoFx, "Neon edges"));
+                if let Some(id) = id { self.link(entry, id, Some(self.playhead)); }
+            }
+            Step::Impact(name, on_beats) => {
+                let before = run.draft.clone();
+                let beats = crate::beats::timeline_beats(&run.draft);
+                let n = crate::effects::add_impacts(&mut run.draft, name, self.playhead, on_beats, &beats);
+                if n == 0 { self.fail(entry, "nothing to place the impact on", "Move the playhead onto the video."); return; }
+                let id = self.celine_propose(run.id, Worker::Timeline, &format!("{name} ×{n}"), &before, &run.draft.clone(), vec![], self.playhead, Target::Time(self.playhead));
+                self.finish(entry, State::Proposed, format!("proposed {n} {} from {}", name.to_lowercase(), tc(self.playhead)), Target::Time(self.playhead));
+                if let Some(id) = id { self.link(entry, id, Some(self.playhead + 0.05)); }
+            }
+            Step::VelocityRamp(at) => {
+                let before = run.draft.clone();
+                if !crate::slow::velocity_ramp(&mut run.draft, at) { self.fail(entry, "cannot ramp here", "There is no video at that time."); return; }
+                let id = self.celine_propose(run.id, Worker::Timeline, &format!("Velocity ramp at {}", tc(at)), &before, &run.draft.clone(), vec![], at, Target::Time(at));
+                self.finish(entry, State::Proposed, format!("proposed fast in, slow motion at {}, fast out", tc(at)), Target::Range((at - 0.5).max(0.0), at + 1.0));
+                if let Some(id) = id { self.link(entry, id, Some(at)); }
+            }
+            Step::BeatCut(kind) => {
+                let before = run.draft.clone();
+                let n = match kind { 3 => crate::beats::snap_cuts_to_beats(&mut run.draft), k => crate::beats::cut_on_beats(&mut run.draft, k as usize, 0.0) };
+                if n == 0 { self.finish(entry, State::Done, "the cuts already sit on the beat", Target::None); return; }
+                let id = self.celine_propose(run.id, Worker::Timeline, &format!("{n} beat-synced cuts"), &before, &run.draft.clone(), vec![], 0.0, Target::Time(0.0));
+                self.finish(entry, State::Proposed, format!("proposed {n} cut{} on the beat", if n == 1 { "" } else { "s" }), Target::Time(0.0));
+                if let Some(id) = id { self.link(entry, id, Some(0.5)); }
+            }
+            Step::TextFx(name) => {
+                if run.draft.lyrics.is_empty() && name != "Clear effects" { self.fail(entry, "there are no captions to style", "Ask me to add captions first."); return; }
+                let before = run.draft.clone();
+                run.draft.style.apply_text_fx(name);
+                let at = run.draft.lyrics.first().map(|l| l.start + 0.6).unwrap_or(0.0);
+                let id = self.celine_propose(run.id, Worker::Captions, &format!("{name} text"), &before, &run.draft.clone(), vec![], at, Target::Control(Inspector::Style, "Text effects"));
+                self.finish(entry, if id.is_some() { State::Proposed } else { State::Done }, format!("proposed the {} effect on all captions", name.to_lowercase()), Target::Control(Inspector::Style, "Text effects"));
+                if let Some(id) = id { self.link(entry, id, Some(at)); }
             }
             Step::Seek(t) => {
                 self.pause();
@@ -2139,6 +2280,20 @@ mod tests {
     }
 
     #[test]
+    fn research_effects_are_planned() {
+        let mut p = Project::default();
+        p.clips.push(clip(10.0));
+        for (text, expected) in [("give it a teal and orange look", Step::Look("Teal & orange")), ("add neon edges", Step::NeonEdges),
+            ("add a zoom punch on the beat", Step::Impact("Zoom punch", true)), ("cut to the beat", Step::BeatCut(1)),
+            ("make the captions karaoke", Step::TextFx("Karaoke")), ("glitch the text", Step::TextFx("Glitch"))] {
+            let Intent::Plan(steps, ..) = understand(text, &p, 2.0) else { panic!("{text}") };
+            assert!(steps.contains(&expected), "{text}: {steps:?}");
+        }
+        let Intent::Plan(steps, ..) = understand("velocity ramp at 0:05", &p, 0.0) else { panic!() };
+        assert!(steps.contains(&Step::VelocityRamp(5.0)));
+    }
+
+    #[test]
     fn strongest_quote_beats_small_talk() {
         let small = line(0.0, 3.0, "hi thanks for having me");
         let strong = line(10.0, 15.0, "We never believed anyone would care, but this changed everything for us");
@@ -2201,6 +2356,8 @@ mod tests {
             // preferences
             "Interface scale", "Accent colour", "Open on page", "Preview audio", "Arrow-key step", "Default Whisper model",
             "Caption language", "Caption length", "Autosave interval", "Hardware encoder", "AI model for Céline",
+            // research effects
+            "Grade looks", "Neon edges", "Impacts", "Velocity ramp", "Beat-synced cuts", "Text effects",
         ];
         let missing: Vec<&str> = required.iter().copied().filter(|r| !names.contains(&r.to_lowercase())).collect();
         assert!(missing.is_empty(), "not reachable through Céline: {missing:?}");

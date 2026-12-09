@@ -188,8 +188,13 @@ fn reveal_text(content: &str, duration_ms: f64, style: &Style, targets: &[(char,
     let available = (duration_ms - fade).max(0.0);
     let window = span.min(available * if outro { 0.5 } else { 1.0 });
     let step = if count > 1 { window / (count - 1) as f64 } else { 0.0 };
-    let clear: String = targets.iter().map(|(channel, _)| format!(r"\{channel}a&HFF&")).collect();
-    let settled: String = targets.iter().map(|(channel, alpha)| format!(r"\{channel}a&H{alpha:02X}&")).collect();
+    let mut clear: String = targets.iter().map(|(channel, _)| format!(r"\{channel}a&HFF&")).collect();
+    let mut settled: String = targets.iter().map(|(channel, alpha)| format!(r"\{channel}a&H{alpha:02X}&")).collect();
+    if style.fx.entrance == "word_pop" {
+        // Each word pops in from small with a slight overshoot and tilt.
+        clear.push_str(r"\fscx35\fscy35\frz-6");
+        settled.push_str(r"\fscx100\fscy100\frz0");
+    }
     let slots = reveal_slots(&tokens, &style.reveal_order);
     let mut out = String::new();
     let mut unit_index = 0;
@@ -422,6 +427,165 @@ fn subtitles_with_fonts(project: &Project, available: impl Fn(&str) -> bool) -> 
     subtitles_pass(project,available,None)
 }
 
+// ───── Text effects (model::TextFx) ─────
+
+/// A small deterministic hash so glitch and flicker patterns are the same
+/// in every preview frame and in the export.
+fn fx_noise(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    x ^= x >> 15; x = x.wrapping_mul(0x2C1B_3C6D); x ^= x >> 12;
+    (x % 10_000) as f32 / 10_000.0
+}
+
+/// Tags shared by every layer of a line: entrance scale pop, 3D drift,
+/// glitch jitter and the size pulse on beats.
+fn fx_shared_tags(fx: &crate::model::TextFx, duration_ms: f64, enter_ms: f64, start: f64, beats: &[f64]) -> String {
+    let mut tags = String::new();
+    let dur = duration_ms.round() as i64;
+    if fx.entrance == "scale_pop" {
+        let a = (enter_ms * 0.6).round() as i64;
+        let b = enter_ms.round() as i64;
+        tags.push_str(&format!(r"\fscx40\fscy40\t(0,{a},\fscx115\fscy115)\t({a},{b},\fscx100\fscy100)"));
+    }
+    if fx.drift_3d > 0.5 {
+        let a = fx.drift_3d.clamp(0.0, 100.0) * 0.3;
+        tags.push_str(&format!(r"\fry{:.1}\frx{:.1}\t(0,{dur},\fry{:.1}\frx{:.1})", -a, a * 0.3, a, -a * 0.3));
+    }
+    if fx.jitter > 0.5 {
+        let amount = fx.jitter.clamp(0.0, 100.0) / 100.0;
+        let steps = (dur / 70).clamp(1, 240);
+        for i in 0..steps {
+            let at = i * 70;
+            let n = fx_noise(i as u32 + (start * 100.0) as u32);
+            // Mostly still, with short violent twitches.
+            let (rot, shear) = if n < 0.35 * amount + 0.05 { ((fx_noise(i as u32 * 7 + 3) - 0.5) * 8.0 * amount, (fx_noise(i as u32 * 13 + 1) - 0.5) * 0.3 * amount) } else { (0.0, 0.0) };
+            tags.push_str(&format!(r"\t({at},{},\frz{rot:.2}\fax{shear:.3})", at + 1));
+        }
+    }
+    if fx.beat_pulse > 0.5 {
+        let grow = 100.0 + fx.beat_pulse.clamp(0.0, 100.0) * 0.1;
+        for beat in beats.iter().filter(|b| **b >= start && **b < start + duration_ms / 1000.0) {
+            let o = ((beat - start) * 1000.0).round() as i64;
+            tags.push_str(&format!(r"\t({o},{},\fscx{grow:.1}\fscy{grow:.1})\t({},{},\fscx100\fscy100)", o + 50, o + 50, o + 280));
+        }
+    }
+    tags
+}
+
+/// Glow layers: neon flicker and a brighter, wider glow on each beat.
+fn fx_glow_tags(fx: &crate::model::TextFx, layer: &GlowLayer, duration_ms: f64, start: f64, beats: &[f64]) -> String {
+    let mut tags = String::new();
+    if fx.flicker > 0.5 {
+        let amount = fx.flicker.clamp(0.0, 100.0) / 100.0;
+        let steps = ((duration_ms / 60.0) as i64).clamp(1, 300);
+        for i in 0..steps {
+            let n = fx_noise(i as u32 * 31 + (start * 37.0) as u32);
+            if n < 0.25 * amount {
+                let at = i * 60;
+                let off = (fx_noise(i as u32 * 5 + 9) * 90.0 + 30.0) as i64;
+                tags.push_str(&format!(r"\t({at},{},\3a&HFF&)\t({},{},\3a&H{:02X}&)", at + 1, at + off, at + off + 1, layer.alpha));
+            }
+        }
+    }
+    if fx.beat_pulse > 0.5 {
+        let grow = 1.0 + fx.beat_pulse.clamp(0.0, 100.0) / 100.0;
+        for beat in beats.iter().filter(|b| **b >= start && **b < start + duration_ms / 1000.0) {
+            let o = ((beat - start) * 1000.0).round() as i64;
+            tags.push_str(&format!(r"\t({o},{},\bord{:.2})\t({},{},\bord{:.2})", o + 50, layer.border * grow, o + 50, o + 300, layer.border));
+        }
+    }
+    tags
+}
+
+/// Letter-only tags for the main layer: blur-in and scanlines.
+fn fx_main_tags(fx: &crate::model::TextFx, enter_ms: f64, w: u32, h: u32) -> String {
+    let mut tags = String::new();
+    if fx.entrance == "blur_in" {
+        tags.push_str(&format!(r"\blur{:.1}\t(0,{},\blur0)", 18.0 * h as f32 / 1080.0, enter_ms.round() as i64));
+    }
+    if fx.scanlines > 0.5 && fx.fill == "solid" {
+        tags.push_str(&scanline_clip(fx.scanlines, w, h));
+    }
+    tags
+}
+
+fn scanline_clip(amount: f32, w: u32, h: u32) -> String {
+    let pitch = (h as f32 / 1080.0 * 6.0).max(3.0);
+    let gap = (pitch * (0.2 + amount.clamp(0.0, 100.0) / 100.0 * 0.4)).max(1.0);
+    let mut drawing = String::new();
+    let mut y = 0.0;
+    while y < h as f32 {
+        drawing.push_str(&format!("m 0 {:.0} l {w} {:.0} l {w} {:.0} l 0 {:.0} ", y, y, y + gap, y + gap));
+        y += pitch;
+    }
+    format!(r"\iclip({})", drawing.trim_end())
+}
+
+/// Wave: each letter tilts on its own phase, which bends the line into a
+/// moving wave.
+fn fx_wave(content: &str, fx: &crate::model::TextFx, duration_ms: f64) -> String {
+    if fx.wave <= 0.5 { return content.to_owned(); }
+    let a = fx.wave.clamp(0.0, 100.0) / 100.0 * 6.0;
+    let dur = duration_ms.round() as i64;
+    let mut out = String::new();
+    let mut chars = content.chars().peekable();
+    let mut i = 0.0_f32;
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.peek(), Some('N' | 'n' | 'h')) { out.push(c); out.push(chars.next().unwrap()); continue; }
+        if c == ' ' { out.push(c); i += 1.0; continue; }
+        let from = a * (i * 0.9).sin();
+        let to = a * (i * 0.9 + std::f32::consts::PI).sin();
+        out.push_str(&format!(r"{{\frz{from:.2}\t(0,{dur},\frz{to:.2})}}{c}"));
+        i += 1.0;
+    }
+    out
+}
+
+/// Karaoke sweep: one `\kf` per word, timed by its share of the letters.
+fn fx_karaoke(content: &str, duration_ms: f64) -> String {
+    let words: Vec<&str> = content.split(' ').collect();
+    let letters: usize = words.iter().map(|w| w.replace(r"\N", "").chars().count().max(1)).sum();
+    let mut out = String::new();
+    let usable = duration_ms * 0.85 / 10.0;
+    for (i, word) in words.iter().enumerate() {
+        let share = word.replace(r"\N", "").chars().count().max(1) as f64 / letters as f64;
+        if i > 0 { out.push(' '); }
+        out.push_str(&format!(r"{{\kf{}}}{word}", (usable * share).round() as i64));
+    }
+    out
+}
+
+/// Gradient or chrome fill, drawn as stacked color bands clipped across the
+/// text's height on top of the regular caption.
+fn fx_fill_bands(style: &Style, fx: &crate::model::TextFx, content: &str, w: u32, h: u32) -> Vec<(String, String)> {
+    let stops: Vec<String> = match fx.fill.as_str() {
+        "gradient" => vec![fx.gradient_top.clone(), fx.gradient_bottom.clone()],
+        "chrome" => ["#ffffff", "#e3e6ec", "#8f96a3", "#f6f7f9", "#555b66", "#c6cbd3"].iter().map(|s| s.to_string()).collect(),
+        _ => return Vec::new(),
+    };
+    let rows = content.matches(r"\N").count() as f32 + 1.0;
+    let height = style.size * 1.15 * rows;
+    let y = h as f32 * style.anchor_pct()[1] / 100.0;
+    let (top, bottom) = match style.vertical_position() {
+        crate::model::VerticalPosition::Bottom => (y - height, y),
+        crate::model::VerticalPosition::Middle => (y - height / 2.0, y + height / 2.0),
+        crate::model::VerticalPosition::Top => (y, y + height),
+    };
+    let bands = 8;
+    let rgb = |hex: &str| { let v = valid_rgb(hex).unwrap_or("ffffff"); [0, 2, 4].map(|i| u8::from_str_radix(&v[i..i + 2], 16).unwrap_or(255) as f32) };
+    (0..bands).map(|i| {
+        let f = i as f32 / (bands - 1) as f32;
+        let pos = f * (stops.len() - 1) as f32;
+        let (k, t) = (pos.floor() as usize, pos.fract());
+        let (a, b) = (rgb(&stops[k]), rgb(&stops[(k + 1).min(stops.len() - 1)]));
+        let c = [0, 1, 2].map(|j| (a[j] + (b[j] - a[j]) * t).round() as u8);
+        let y0 = if i == 0 { 0.0 } else { top + height * i as f32 / bands as f32 };
+        let y1 = if i == bands - 1 { h as f32 } else { top + height * (i + 1) as f32 / bands as f32 };
+        let hex = format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
+        (format!(r"\1c{}\clip(0,{:.0},{w},{:.0})", ass_rgb(&hex, "ffffff"), y0.max(0.0), y1.min(h as f32).max(y0 + 1.0)), hex)
+    }).collect()
+}
+
 fn subtitles_pass(project:&Project, available:impl Fn(&str)->bool, pass:Option<(bool,bool)>) -> String {
     let main = &project.style;
     let w = project.export_width;
@@ -438,6 +602,7 @@ fn subtitles_pass(project:&Project, available:impl Fn(&str)->bool, pass:Option<(
     starts.sort_by(f64::total_cmp);
     let mut events = String::from(
         "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
+    let beats = crate::beats::timeline_beats(project);
     for line in valid_lines {
         let (start, end, text) = (line.start, line.end, &line.text);
         let mut style = effective_style(project, line);
@@ -534,17 +699,41 @@ fn subtitles_pass(project:&Project, available:impl Fn(&str)->bool, pass:Option<(
         } else {
             fade
         };
-        let anim = animation_tags(project, &style, duration, anim_fade);
         let duration_ms = duration * 1000.0;
+        let fx = style.fx.clone();
+        let enter_ms = f64::from(style.animation_seconds.clamp(0.1, 3.0) * 1000.0).min(duration_ms / 2.0);
+        let anim = format!("{}{}", animation_tags(project, &style, duration, anim_fade), fx_shared_tags(&fx, duration_ms, enter_ms, start, &beats));
+        let main_fx = fx_main_tags(&fx, enter_ms, w, h);
+        // Extra effect layers share one layer number each; an explicit position
+        // keeps libass from pushing overlapping copies apart.
+        let pinned = if anim.contains(r"\pos(") || anim.contains(r"\move(") { anim.clone() } else {
+            let [x, y] = style.anchor_pct();
+            format!(r"{anim}\pos({:.1},{:.1})", w as f32 * x / 100.0, h as f32 * y / 100.0)
+        };
+        let content = if !revealing && !fx.karaoke { fx_wave(&content, &fx, duration_ms) } else { content };
+        if fx.rgb_split > 0.5 {
+            // Red and cyan ghosts: shadow-only copies offset left and right.
+            let d = fx.rgb_split.clamp(0.0, 100.0) / 100.0 * 30.0 * h as f32 / 1080.0;
+            let [xp, yp] = style.anchor_pct();
+            let (x, y) = ((w as f32 * xp / 100.0).round() as i32, (h as f32 * yp / 100.0).round() as i32);
+            let base = anim.replace(&format!(r"\pos({x},{y})"), "");
+            if !base.contains(r"\move(") {
+                for (layer, color, dx) in [(-3, "&H2828FF&", d), (-2, "&HFFFF00&", -d)] {
+                    writeln!(events, "Dialogue: {layer},{t0},{t1},{main_name},,0,0,0,,{{{base}\\pos({:.1},{y})\\1c{color}\\1a&H40&\\bord0\\shad0\\blur0.8}}{content}", x as f32 + dx).unwrap();
+                }
+            }
+        }
         // Every glow layer has the SAME text animation as the foreground, so the
         // preview and export never disagree about timing.
         for glow_layer in &layers {
             let text = reveal_text(&content, duration_ms, &style, &[('3', glow_layer.alpha)]);
+            let glow_fx = fx_glow_tags(&fx, glow_layer, duration_ms, start, &beats);
             writeln!(events,
-                "Dialogue: {},{t0},{t1},{glow_name},,0,0,0,,{{{anim}\\blur{:.2}\\bord{:.2}\\3c{}\\1a&HFF&\\3a&H{:02X}&}}{text}",
+                "Dialogue: {},{t0},{t1},{glow_name},,0,0,0,,{{{anim}\\blur{:.2}\\bord{:.2}\\3c{}\\1a&HFF&\\3a&H{:02X}&{glow_fx}}}{text}",
                 glow_layer.layer, glow_layer.blur, glow_layer.border, glow_layer.color, glow_layer.alpha
             ).unwrap();
         }
+        let line_fill = format!("{line_fill}{main_fx}");
         let text_alpha = letter_alpha(&style);
         if see_through(&style) {
             // See-through letters: a ring (outline only), then a faint fill on top, so the video
@@ -556,7 +745,7 @@ fn subtitles_pass(project:&Project, available:impl Fn(&str)->bool, pass:Option<(
             }
             let fill = reveal_text(&content, duration_ms, &style, &[('1', text_alpha)]);
             writeln!(events,
-                "Dialogue: 4,{t0},{t1},{main_name},,0,0,0,,{{{anim}{line_fill}\\bord0\\shad0}}{fill}").unwrap();
+                "Dialogue: 4,{t0},{t1},{main_name},,0,0,0,,{{{anim}{line_fill}\\bord0\\shad0\\1a&H{text_alpha:02X}&}}{fill}").unwrap();
         } else if revealing && uses_caption_card(&style) {
             // libass draws a separate card behind every differently tagged piece of text, and the
             // neighbouring translucent cards would stack into dark strips. So the card is drawn
@@ -571,8 +760,20 @@ fn subtitles_pass(project:&Project, available:impl Fn(&str)->bool, pass:Option<(
         } else {
             let targets = [('1', text_alpha), ('3', opacity_alpha(style.outline_opacity)),
                 ('4', opacity_alpha(style.shadow_opacity))];
-            let text = reveal_text(&content, duration_ms, &style, &targets);
-            writeln!(events, "Dialogue: 3,{t0},{t1},{main_name},,0,0,0,,{{{anim}{line_fill}}}{text}").unwrap();
+            if fx.karaoke {
+                // Words fill with the karaoke color as they are sung.
+                let sung = ass_rgb(&fx.karaoke_color, "ff4fd8");
+                let unsung = line.color.as_deref().map_or_else(|| ass_rgb(fill_hex, fill_hex), |hex| ass_rgb(hex, fill_hex));
+                let text = fx_karaoke(&content, duration_ms);
+                writeln!(events, "Dialogue: 3,{t0},{t1},{main_name},,0,0,0,,{{{anim}{line_fill}\\1c{sung}\\2c{unsung}}}{text}").unwrap();
+            } else {
+                let text = reveal_text(&content, duration_ms, &style, &targets);
+                writeln!(events, "Dialogue: 3,{t0},{t1},{main_name},,0,0,0,,{{{anim}{line_fill}}}{text}").unwrap();
+            }
+        }
+        for (tags, _) in fx_fill_bands(&style, &fx, &content, w, h) {
+            let text = reveal_text(&content, duration_ms, &style, &[('1', letter_alpha(&style))]);
+            writeln!(events, "Dialogue: 4,{t0},{t1},{main_name},,0,0,0,,{{{pinned}{line_fill}\\bord0\\shad0{tags}}}{text}").unwrap();
         }
     }
     result.push_str(&events);
@@ -932,9 +1133,10 @@ fn build_graph_at(
     }
     let layers=if subtitles.is_some() {caption_layers(project)} else {Vec::new()};
     let depth=project.show_video && layers.iter().any(|g|g.behind) && project.clips.iter().any(|c|c.chroma_key.is_some());
-    let mut effects = project.video_effects.filters(w, h);
+    let beats = crate::beats::timeline_beats(project);
+    let mut effects = project.video_effects.filters_timed(w, h, &beats);
     if project.show_adjustments {
-        for adjustment in &project.adjustments { effects.extend(adjustment.filters(h)); }
+        for adjustment in &project.adjustments { effects.extend(adjustment.filters(w, h)); }
     }
     // Temporal noise advances its own state, while the other effects use the retained timestamps.
     let skip_before = preview_at.filter(|_| project.video_effects.grain <= 0.5)

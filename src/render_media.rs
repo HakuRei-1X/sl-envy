@@ -587,3 +587,58 @@ fn music_ducks_under_dialogue_ranges() {
     let ratio = dipped / open;
     assert!((0.2..0.3).contains(&ratio), "music level under dialogue was {ratio:.3} of normal");
 }
+/// Renders one still per text effect preset, plus neon edges, a look and an
+/// impact, into SL_ENVY_FX_OUT (or a temp folder) for a visual check.
+#[test]
+#[ignore = "requires FFmpeg with libass"]
+fn text_effects_and_new_video_effects_render() {
+    let dir = TempDir::new("fx_showcase");
+    let out = std::env::var_os("SL_ENVY_FX_OUT").map(PathBuf::from).unwrap_or_else(|| dir.0.clone());
+    fs::create_dir_all(&out).unwrap();
+    let clip_path = dir.0.join("clip.mp4");
+    run(ffmpeg().args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:d=3", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast"]).arg(&clip_path));
+    let base = || {
+        let mut p = Project { fps: 24.0, export_width: 640, export_height: 360, ..Default::default() };
+        p.clips.push(crate::model::Clip { path: clip_path.clone(), name: "clip".into(), source_start: 0.0, source_end: 3.0,
+            media_duration: Some(3.0), chroma_key: None, fps: 24.0, width: 640, height: 360, has_audio: false,
+            timeline_start: None, track: 0, uid: 1, timeline_color: None, fade_in: 0.0, fade_out: 0.0, speed: 1.0, muted: false });
+        p.lyrics.push(crate::model::Lyric { start: 0.2, end: 2.8, text: "NEVER GIVE UP".into(), color: None, confidence: None,
+            reviewed: false, look: None, look_overrides: Default::default(), keyframes: Vec::new() });
+        p.style.size = 64.0;
+        p.style.vertical = Some(crate::model::VerticalPosition::Middle);
+        p
+    };
+    let still = |project: &Project, name: &str, at: f64| {
+        let target = RenderTarget::Preview { width: 640, height: 360 };
+        let job = render::prepare(project, target, false).unwrap();
+        let mut cmd = ffmpeg();
+        render::add_inputs(&mut cmd, project);
+        let path = out.join(format!("{name}.png"));
+        run(cmd.arg(media::graph_file_option()).arg(&job.script).args(["-map", "[vout]", "-ss", &format!("{at}"), "-frames:v", "1"]).arg(&path));
+        assert!(fs::metadata(&path).unwrap().len() > 1000, "{name} rendered nothing");
+    };
+    for preset in crate::model::TEXT_FX_PRESETS.iter().filter(|p| **p != "Clear effects") {
+        let mut p = base();
+        p.style.apply_text_fx(preset);
+        still(&p, &format!("text-{}", preset.to_lowercase().replace(' ', "-")), 1.4);
+    }
+    let mut p = base();
+    p.style.apply_text_fx("Word pop");
+    still(&p, "text-word-pop-early", 0.7);
+    let mut p = base();
+    p.lyrics.clear();
+    p.video_effects.edge_outline = true;
+    still(&p, "video-neon-edges", 1.0);
+    for look in crate::effects::LOOKS {
+        let mut p = base();
+        p.lyrics.clear();
+        p.video_effects.apply_look(look);
+        still(&p, &format!("look-{}", look.to_lowercase().replace([' ', '&'], "-")), 1.0);
+    }
+    let mut p = base();
+    p.lyrics.clear();
+    p.adjustments.push(crate::effects::Adjustment::impact("Impact hit", 0.9).unwrap());
+    still(&p, "impact-hit", 1.0);
+    assert!(crate::slow::velocity_ramp(&mut p, 1.5));
+    still(&p, "velocity-ramp", 1.5);
+}

@@ -333,7 +333,12 @@ impl LyricsTool {
         options.validate()?;
         if let Some(id)=&options.model {
             let label=WHISPER_MODELS.iter().find(|(_,key)|*key==id).unwrap().0;
-            self.model=installed_models(&self.model_dir).into_iter().find(|p|model_label(p)==label).ok_or_else(||format!("{label} is unavailable."))?;
+            // Medium and Large v3 are no longer bundled; Large v3 Turbo stands in
+            // for them when they are not installed.
+            let installed=installed_models(&self.model_dir);
+            let find=|label:&str| installed.iter().find(|p|model_label(p)==label).cloned();
+            let stand_in=if matches!(id.as_str(),"medium"|"large-v3") {find("Large v3 Turbo")} else {None};
+            self.model=find(label).or(stand_in).ok_or_else(||format!("{label} is unavailable."))?;
         }
         if let Some(lang)=&options.language {self.language=lang.clone();}
         if let Some(mode)=options.mode.as_deref(){self.mode=match mode {"word"=>Mode::Word,"line"=>Mode::Line,_=>Mode::Impact};}

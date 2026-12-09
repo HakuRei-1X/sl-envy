@@ -51,6 +51,42 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Detected beats of the main song (or first music track) in timeline time.
+pub fn timeline_beats(project: &Project) -> Vec<f64> {
+    let Some(source) = Source::active(project, None) else { return Vec::new() };
+    let end = project.full_duration();
+    BeatMarkers::marks(project, &source).within(0.0, end).collect()
+}
+
+/// Splits the video on every `every`-th beat from `from` on. Returns the number of cuts.
+pub fn cut_on_beats(project: &mut Project, every: usize, from: f64) -> usize {
+    let beats = timeline_beats(project);
+    let end = project.video_duration();
+    let mut cuts = 0;
+    for (i, beat) in beats.iter().copied().filter(|b| *b > from + 0.05 && *b < end - 0.1).enumerate() {
+        if i % every.max(1) == 0 && project.split_at(beat) { cuts += 1; }
+    }
+    cuts
+}
+
+/// Moves each cut between sequential clips onto the nearest beat (within
+/// 0.6 s) by trimming or extending the outgoing clip. Returns how many moved.
+pub fn snap_cuts_to_beats(project: &mut Project) -> usize {
+    if project.clips.iter().any(|c| c.timeline_start.is_some()) { return 0; }
+    let beats = timeline_beats(project);
+    let mut moved = 0;
+    for i in 0..project.clips.len().saturating_sub(1) {
+        let cut: f64 = project.clips[..=i].iter().map(|c| c.duration()).sum();
+        let Some(beat) = beats.iter().copied().filter(|b| (b - cut).abs() <= 0.6).min_by(|a, b| (a - cut).abs().total_cmp(&(b - cut).abs())) else { continue };
+        let clip = &mut project.clips[i];
+        let speed = clip.effective_speed();
+        let limit = clip.media_duration.unwrap_or(clip.source_end);
+        let target = (clip.source_end + (beat - cut) * speed).clamp(clip.source_start + 0.1, limit);
+        if (target - clip.source_end).abs() > 0.005 { clip.source_end = target; moved += 1; }
+    }
+    moved
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Marks<'a> {
     times: &'a [f64],
@@ -203,7 +239,9 @@ impl BeatMarkers {
         }
     }
 
-    fn start(&mut self, ctx: &egui::Context, path: &Path) {
+    pub fn busy(&self) -> bool { self.pending.is_some() }
+
+    pub fn start(&mut self, ctx: &egui::Context, path: &Path) {
         let path = path.to_owned();
         let input = path.clone();
         let ctx = ctx.clone();

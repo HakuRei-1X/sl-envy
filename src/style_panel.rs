@@ -57,6 +57,50 @@ fn opacity_slider(ui: &mut egui::Ui, value: &mut f32, label: &str) -> bool {
     labeled_slider(ui, label, crate::workspace_ui::compact_slider(value, 0.0..=100.0, |s| s.suffix("%")))
 }
 
+/// Stackable text and lyric effects: preset chips first, then the sliders
+/// each preset sets, so a preset is a starting point you can tune.
+fn text_effects(ui: &mut egui::Ui, style: &mut model::Style) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+        for preset in model::TEXT_FX_PRESETS {
+            if ui.add(crate::workspace_ui::option_button(false, preset)).on_hover_text("Adds this effect on top of the others").clicked() {
+                style.apply_text_fx(preset);
+                changed = true;
+            }
+        }
+    });
+    ui.add_space(4.0);
+    let fx = &mut style.fx;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Entrance");
+        for (key, label) in [("none", "None"), ("blur_in", "Blur in"), ("scale_pop", "Scale pop"), ("word_pop", "Word pop")] {
+            changed |= crate::workspace_ui::choice(ui, &mut fx.entrance, key.into(), label).changed();
+        }
+    });
+    if fx.entrance == "word_pop" && style.reveal != "word" { style.reveal = "word".into(); changed = true; }
+    let fx = &mut style.fx;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Fill");
+        for (key, label) in [("solid", "Solid"), ("gradient", "Gradient"), ("chrome", "Chrome")] {
+            changed |= crate::workspace_ui::choice(ui, &mut fx.fill, key.into(), label).changed();
+        }
+    });
+    if fx.fill == "gradient" {
+        changed |= edit_color(ui, "Gradient top", &mut fx.gradient_top, [255, 211, 110]);
+        changed |= edit_color(ui, "Gradient bottom", &mut fx.gradient_bottom, [255, 60, 142]);
+    }
+    changed |= ui.checkbox(&mut fx.karaoke, "Karaoke sweep").on_hover_text("Each word fills with color as it is sung").changed();
+    if fx.karaoke { changed |= edit_color(ui, "Sung color", &mut fx.karaoke_color, [255, 79, 216]); }
+    for (label, value) in [("Neon flicker", &mut fx.flicker), ("Beat pulse", &mut fx.beat_pulse),
+        ("RGB split", &mut fx.rgb_split), ("Jitter", &mut fx.jitter), ("Scanlines", &mut fx.scanlines),
+        ("Wave", &mut fx.wave), ("3D drift", &mut fx.drift_3d)] {
+        changed |= labeled_slider(ui, label, crate::workspace_ui::compact_slider(value, 0.0..=100.0, |s| s));
+    }
+    changed |= ui.checkbox(&mut style.behind_subject, "Text behind the player").on_hover_text("Uses the clip's cutout or chroma key so the subject covers the text").changed();
+    changed
+}
+
 fn text_fields(ui: &mut egui::Ui, style: &mut model::Style, shared: bool) -> bool {
     let mut changed = false;
     changed |= font_picker(ui, style);
@@ -100,6 +144,11 @@ fn text_fields(ui: &mut egui::Ui, style: &mut model::Style, shared: bool) -> boo
                 .changed();
             changed |= opacity_slider(ui, &mut style.glow_opacity, "Glow opacity %");
         }
+    }
+
+    if shared {
+        changed |= crate::workspace_ui::fold(ui, "Text effects", true, |ui| text_effects(ui, style))
+            .body_returned.unwrap_or(false);
     }
 
     changed |= crate::workspace_ui::fold(ui, "Position & fade", false, |ui| {
