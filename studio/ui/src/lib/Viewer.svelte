@@ -1,4 +1,5 @@
 <script lang="ts">
+  import IdleGoo from './IdleGoo.svelte';
   import { onMount } from 'svelte';
   import { frameUrl, inTauri, onFrame, requestFrame, type ProjectView } from './api';
 
@@ -89,16 +90,17 @@
     </div>
     {#if !playing}<span class="stat mono" class:busy={waiting}>{renderMs === null ? 'Rendering…' : `${renderMs} ms`}</span>{/if}
   {:else}
-    <p class="empty">Open a project to see it here.</p>
+    <div class="idle"><IdleGoo /><p class="empty">Open a project to see it here.</p></div>
   {/if}
 </div>
 
 <style>
-  .viewer { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; background: #121214; }
+  .viewer { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 42%, rgba(58, 20, 34, .45), rgba(6, 4, 6, .82) 70%); }
   .frame { position: relative; background: #000; border-radius: 2px; overflow: hidden; box-shadow: 0 0 0 1px #0c0c0d; }
   canvas { display: block; width: 100%; height: 100%; }
   .error { position: absolute; inset: auto 8px 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(40, 10, 18, .9); color: #f6c9d6; white-space: pre-wrap; max-height: 50%; overflow: auto; user-select: text; }
-  .empty { color: var(--muted); }
+  .idle { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  .empty { color: var(--muted); margin: 0; }
   .stat { position: absolute; right: 10px; bottom: 6px; font-size: 10px; color: #6f6c73; }
   .stat.busy { color: var(--rose); }
 </style>

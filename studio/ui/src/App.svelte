@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Splash from './lib/Splash.svelte';
+  let splash = $state(true);
   import { onMount } from 'svelte';
   import { edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
@@ -196,6 +198,7 @@
 
 <svelte:window onkeydown={key} />
 
+{#if splash}<Splash ondone={() => (splash = false)} />{/if}
 <div class="ambient" aria-hidden="true"><i class="a"></i><i class="b"></i><i class="c"></i></div>
 <div class="app">
   <header class="top glass">
@@ -207,7 +210,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status">{current?.status ?? ''}</span>
     <div class="title">{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.5</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.6</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>

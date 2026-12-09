@@ -140,9 +140,9 @@
     void scroll; void pps; void playhead; void override; void selected; void waves;
 
     for (const lane of lanes) {
-      g.fillStyle = '#1c1c1f';
+      g.fillStyle = 'rgba(255, 255, 255, .035)';
       g.fillRect(0, lane.top, width, lane.height);
-      g.fillStyle = '#111113';
+      g.fillStyle = 'rgba(0, 0, 0, .35)';
       g.fillRect(0, lane.top + lane.height - 1, width, 1);
     }
     const bottom = lanes.length ? lanes[lanes.length - 1].top + lanes[lanes.length - 1].height : RULER;
@@ -214,9 +214,9 @@
     }
 
     // Ruler
-    g.fillStyle = '#19191b';
+    g.fillStyle = 'rgba(20, 12, 16, .55)';
     g.fillRect(0, 0, width, RULER);
-    g.fillStyle = '#111113';
+    g.fillStyle = 'rgba(255, 255, 255, .06)';
     g.fillRect(0, RULER - 1, width, 1);
     const step = tickStep();
     g.font = '10px "Cascadia Mono", Consolas, monospace';
