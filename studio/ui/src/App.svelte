@@ -2,7 +2,7 @@
   import Splash from './lib/Splash.svelte';
   let splash = $state(true);
   import { onMount } from 'svelte';
-  import { edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
+  import { windowAction, edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
   import Timeline from './lib/Timeline.svelte';
   import Celine from './lib/Celine.svelte';
@@ -199,23 +199,27 @@
 <svelte:window onkeydown={key} />
 
 {#if splash}<Splash ondone={() => (splash = false)} />{/if}
-<div class="ambient" aria-hidden="true"><i class="a"></i><i class="b"></i><i class="c"></i></div>
 <div class="app">
-  <header class="top glass">
+  <header class="top glass" data-tauri-drag-region>
     <button class="ib" onclick={fresh}>New</button>
     <button class="ib" onclick={() => open()}>Open…</button>
     <button class="ib" onclick={addMedia}>Import…</button>
     <button class="ib" onclick={() => save()} disabled={!project}>Save</button>
     <button class="ib" aria-label="Undo" title="Undo (Ctrl+Z)" onclick={() => change({ op: 'undo' })} disabled={!current?.can_undo}>↶</button>
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
-    <span class="status">{current?.status ?? ''}</span>
-    <div class="title">{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.6</span>
+    <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
+    <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.7</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
       <span aria-hidden="true"></span>Céline
     </button>
+    <div class="win" role="group" aria-label="Window">
+      <button aria-label="Minimize" onclick={() => windowAction('minimize')}><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" /></svg></button>
+      <button aria-label="Maximize" onclick={() => windowAction('maximize')}><svg viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" /></svg></button>
+      <button class="close" aria-label="Close" onclick={() => windowAction('close')}><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg></button>
+    </div>
   </header>
 
   <div class="upper">
@@ -282,9 +286,12 @@
     </div>
     <Timeline {project} bind:playhead bind:selected {tool} {snap} {snapBeats} onedit={change} />
     <nav class="pages" aria-label="Pages">
+      <div class="seg" style:--i={pages.indexOf(page)} style:--n={pages.length}>
+      <span class="thumb-slide" aria-hidden="true"></span>
       {#each pages as name}
         <button class:on={page === name} onclick={() => pick(name)}>{name}</button>
       {/each}
+      </div>
     </nav>
   </section>
 
@@ -293,14 +300,20 @@
 </div>
 
 <style>
+  .win { display: flex; align-self: stretch; margin: -1px -10px -1px 8px; }
+  .win button { width: 46px; border: 0; background: transparent; color: #b5b2b8; display: grid; place-items: center; }
+  .win button:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+  .win .close { border-radius: 0 var(--radius) var(--radius) 0; }
+  .win .close:hover { background: #c42b3c; }
+  .win svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
   .app { height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 8px; }
   .top { height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; overflow: visible; }
   .title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { margin-left: 6px; color: var(--muted); font-size: 11px; }
   .sep { width: 1px; height: 18px; margin: 0 4px; background: #2c2c31; }
-  .badge { margin-right: 6px; padding: 2px 8px; border-radius: 10px; background: #26262b; color: var(--muted); font-size: 11px; }
+  .badge { margin-right: 6px; padding: 2px 8px; border-radius: 6px; background: #26262b; color: var(--muted); font-size: 11px; }
   .celine-toggle { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--wine); background: transparent; color: #f2d6e0; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-  .celine-toggle.on { background: linear-gradient(180deg, rgba(110, 38, 61, .8), rgba(58, 24, 35, .8)); box-shadow: 0 0 18px rgba(110, 38, 61, .5); }
+  .celine-toggle.on { background: var(--wine-deep); }
   .celine-toggle span { animation: orbPulse 2.6s ease-in-out infinite; }
   @keyframes orbPulse { 50% { box-shadow: 0 0 0 4px rgba(233, 162, 187, .18); } }
   .celine-toggle span { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); }
@@ -317,33 +330,38 @@
   .thumb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .thumb { transition: transform .18s ease; }
   .thumb:hover { transform: translateY(-2px); }
-  .swatch { aspect-ratio: 16 / 9; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .06); display: flex; align-items: flex-end; padding: 4px 6px; }
+  .swatch { aspect-ratio: 16 / 9; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .06); display: flex; align-items: flex-end; padding: 4px 6px; }
   .swatch span { font-size: 10px; color: rgba(255, 255, 255, .45); text-transform: uppercase; letter-spacing: .06em; }
   .name { font-size: 11px; color: #bdbac0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .welcome { padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; color: var(--muted); line-height: 1.5; }
   .welcome p { margin: 0; }
   .starts { display: flex; gap: 8px; }
-  .secondary { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid #3a3a40; background: transparent; color: var(--soft); }
+  .secondary { height: 32px; padding: 0 14px; border-radius: 6px; border: 1px solid #3a3a40; background: transparent; color: var(--soft); }
   .poolbar { display: flex; align-items: center; gap: 8px; }
-  .primary { align-self: flex-start; height: 34px; padding: 0 16px; border: 0; border-radius: 10px; background: linear-gradient(180deg, #84304b, #5a1f33); color: #fff; font-weight: 600; box-shadow: 0 4px 16px rgba(110, 38, 61, .45); }
-  .primary:hover { box-shadow: 0 4px 22px rgba(233, 162, 187, .3); }
+  .primary { align-self: flex-start; height: 34px; padding: 0 16px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-weight: 600; }
+  .primary:hover { background: #82304a; }
 
   .monitor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .transport { height: 52px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; border-top: 1px solid var(--hair); }
   .transport .ib { width: 36px; height: 32px; padding: 0; font-size: 14px; color: var(--soft); }
-  .play { width: 48px; height: 34px; border: 0; border-radius: 17px; background: linear-gradient(180deg, #84304b, #5a1f33); color: #fff; font-size: 14px; box-shadow: 0 4px 16px rgba(110, 38, 61, .5); }
-  .play:hover:not(:disabled) { box-shadow: 0 4px 22px rgba(233, 162, 187, .35); }
-  .play.live { animation: playGlow 1.8s ease-in-out infinite; }
+  .play { width: 48px; height: 34px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-size: 14px; }
+  .play:hover:not(:disabled) { background: #82304a; }
+  .play.live { background: #8a3450; }
   @keyframes playGlow { 50% { box-shadow: 0 0 0 6px rgba(233, 162, 187, .12), 0 4px 26px rgba(233, 162, 187, .45); } }
 
   .lower { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .tools { height: 38px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--hair); }
   .tools .ib { color: var(--soft); }
   .beats { margin-left: auto; color: var(--muted); }
-  .pages { height: 46px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgba(0, 0, 0, .18); border-top: 1px solid var(--hair); }
-  .pages button { position: relative; height: 32px; min-width: 92px; border: 0; border-radius: 16px; background: transparent; color: var(--muted); }
-  .pages button.on { color: #fff; background: linear-gradient(180deg, rgba(110, 38, 61, .75), rgba(74, 26, 42, .75)); box-shadow: 0 0 0 1px rgba(233, 162, 187, .28), 0 4px 18px rgba(110, 38, 61, .45); }
-  .pages button:hover { color: var(--text); }
+  /* A segmented control with a thumb that springs between pages. */
+  .pages { height: 48px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--panel-2); border-top: 1px solid var(--line); }
+  .seg { position: relative; display: grid; grid-template-columns: repeat(var(--n), 96px); padding: 2px; border-radius: 8px; background: rgba(118, 118, 128, .24); }
+  .thumb-slide { position: absolute; top: 2px; bottom: 2px; left: 2px; width: 96px; border-radius: 6px; background: #636366;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, .25), 0 0 0 .5px rgba(0, 0, 0, .1); transform: translateX(calc(var(--i) * 96px)); transition: transform .42s cubic-bezier(.34, 1.36, .64, 1); }
+  .seg button { position: relative; height: 28px; border: 0; border-radius: 6px; background: transparent; color: #c7c7cc; font-weight: 500; }
+  .seg button.on { color: #fff; font-weight: 600; }
+  .seg button:active:not(:disabled) { transform: none; }
+  .seg button:hover { color: #fff; }
 
-  .notice { animation: enter .3s ease both; position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: 520px; padding: 10px 14px; border-radius: 10px; background: rgba(30, 26, 32, .82); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(18px); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+  .notice { animation: enter .3s ease both; position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: 520px; padding: 10px 14px; border-radius: 6px; background: #232227; border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
 </style>

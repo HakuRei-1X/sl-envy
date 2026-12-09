@@ -1,12 +1,13 @@
 :root {
   --ground: #151517;
-  /* Glass panels over a slow ambient wash */
-  --panel: rgba(30, 27, 33, .58);
-  --panel-2: rgba(24, 22, 27, .62);
-  --line: transparent;
+  /* Solid panels that stand off a darker ground */
+  --panel: #1d1d21;
+  --panel-2: #18181b;
+  --line: #101012;
   --hair: rgba(255, 255, 255, .06);
-  --glass-edge: rgba(255, 255, 255, .09);
-  --radius: 12px;
+  --glass-edge: rgba(255, 255, 255, .08);
+  --radius: 10px;
+  --spring: cubic-bezier(.34, 1.36, .64, 1);
   --text: #e8e6ea;
   --muted: #a7a4ab;
   --soft: #d9d6dc;
@@ -21,31 +22,24 @@
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; }
 body {
-  background: #0e0d10;
+  background: #0a0a0b;
   color: var(--text);
-  font: 12px/1.35 'Segoe UI Variable Text', 'Segoe UI', Inter, system-ui, sans-serif;
+  font: 12.5px/1.4 'Inter Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  font-feature-settings: 'cv11', 'ss03';
+  letter-spacing: -.005em;
+  -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
 }
-button { font: inherit; color: inherit; cursor: pointer; transition: background-color .18s ease, color .18s ease, border-color .18s ease, box-shadow .2s ease, transform .12s ease; }
-button:active:not(:disabled) { transform: scale(.97); }
+button { font: inherit; color: inherit; cursor: pointer; transition: background-color .18s ease, color .18s ease, border-color .18s ease, box-shadow .2s ease, transform .25s var(--spring); }
+button:active:not(:disabled) { transform: scale(.96); transition-duration: .08s; }
 
-/* Ambient background: three soft wine/violet glows that drift slowly. */
-.ambient { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: radial-gradient(120% 90% at 50% 0%, #1c1820 0%, #121114 60%, #0e0d10 100%); }
-.ambient i { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .32; }
-.ambient .a { width: 520px; height: 520px; left: -120px; top: -140px; background: #6e263d; animation: ambA 26s ease-in-out infinite; }
-.ambient .b { width: 600px; height: 600px; right: -160px; top: 30%; background: #3f2a6e; opacity: .26; animation: ambB 32s ease-in-out infinite; }
-.ambient .c { width: 460px; height: 460px; left: 35%; bottom: -220px; background: #8a3a52; opacity: .22; animation: ambC 22s ease-in-out infinite; }
-@keyframes ambA { 50% { transform: translate(160px, 120px) scale(1.15); } }
-@keyframes ambB { 50% { transform: translate(-140px, -90px) scale(.9); } }
-@keyframes ambC { 50% { transform: translate(-120px, -60px) scale(1.2); } }
-
-/* Every panel is frosted glass with soft edges. */
+/* Every section is its own raised panel: a lit top edge, a hairline and a
+   drop shadow so it reads apart from its neighbours. */
 .glass { background: var(--panel); border: 1px solid var(--glass-edge); border-radius: var(--radius);
-  backdrop-filter: blur(22px) saturate(1.35); -webkit-backdrop-filter: blur(22px) saturate(1.35);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .05); overflow: hidden; }
-.enter { animation: enter .32s cubic-bezier(.2, .8, .2, 1) both; }
-@keyframes enter { from { opacity: 0; transform: translateY(6px) scale(.995); } }
+  box-shadow: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 8px 22px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .6); overflow: hidden; }
+.enter { animation: enter .5s var(--spring) both; }
+@keyframes enter { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .12); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-track { background: transparent; }

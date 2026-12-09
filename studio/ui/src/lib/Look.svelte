@@ -51,7 +51,7 @@
   .body { padding: 8px 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
   h3 { margin: 6px 0 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .presets { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--hair); }
-  .presets button { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid #34343a; background: #19191c; color: var(--soft); }
+  .presets button { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #34343a; background: #19191c; color: var(--soft); }
   .presets button:hover { border-color: var(--wine); color: #fff; }
   .error { color: var(--rose); }
 </style>

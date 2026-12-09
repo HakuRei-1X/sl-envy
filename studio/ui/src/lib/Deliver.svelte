@@ -82,13 +82,13 @@
   .body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
   h3 { margin: 4px 0 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .targets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .targets button { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; border: 1px solid #2c2c31; background: #19191c; color: var(--soft); text-align: left; }
+  .targets button { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; padding: 10px 12px; border-radius: 6px; border: 1px solid #2c2c31; background: #19191c; color: var(--soft); text-align: left; }
   .targets button span { font-size: 11px; color: var(--muted); }
   .targets button.on { border-color: var(--wine); background: rgba(110, 38, 61, .35); color: #fff; }
-  .seg { display: flex; gap: 4px; padding: 3px; border-radius: 9px; background: #141416; align-self: flex-start; }
+  .seg { display: flex; gap: 4px; padding: 3px; border-radius: 4px; background: #141416; align-self: flex-start; }
   .seg button { height: 28px; padding: 0 14px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); }
   .seg button.on { background: var(--wine); color: #fff; }
-  .primary { align-self: flex-start; height: 36px; padding: 0 18px; border: 0; border-radius: 9px; background: var(--wine); color: #fff; font-weight: 600; }
+  .primary { align-self: flex-start; height: 36px; padding: 0 18px; border: 0; border-radius: 4px; background: var(--wine); color: #fff; font-weight: 600; }
   .ghost { height: 28px; padding: 0 12px; border-radius: 7px; border: 1px solid #34343a; background: transparent; color: var(--soft); }
   .progress { height: 8px; border-radius: 4px; background: #141416; overflow: hidden; }
   .progress div { height: 100%; background: linear-gradient(90deg, var(--wine), var(--rose)); transition: width .2s; }

@@ -369,3 +369,13 @@ export async function pickAiPath(kind: 'folder' | 'model'): Promise<string | nul
 }
 /** Errors Studio marks with this prefix get a "Set up Céline" button. */
 export const SETUP = '[setup] ';
+
+/** Studio draws its own title bar; these drive the frameless window. */
+export async function windowAction(action: 'minimize' | 'maximize' | 'close') {
+  if (!inTauri) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const w = getCurrentWindow();
+  if (action === 'minimize') await w.minimize();
+  else if (action === 'maximize') await w.toggleMaximize();
+  else await w.close();
+}
