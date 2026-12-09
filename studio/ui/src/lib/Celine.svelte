@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import { askCeline, keepDraft, onCelineStep, previewDraft, SETUP, type CelineDraft, type Update } from './api';
   import CelineSettings from './CelineSettings.svelte';
+  import { liquid } from './liquid';
 
   let { playhead, onkept, onundo, onpreview }: {
     playhead: number;
@@ -83,7 +84,7 @@
   <div class="blob a" aria-hidden="true"></div>
   <div class="blob b" aria-hidden="true"></div>
   <div class="blob c" aria-hidden="true"></div>
-  <div class="frost">
+  <div class="frost" use:liquid={{ radius: 14, strength: 64, blur: 3.5 }}>
     <header>
       <div class="orb" class:breathe={thinking} aria-hidden="true"><span></span></div>
       <strong>Céline</strong>
@@ -141,7 +142,7 @@
 <style>
   .celine { width: 380px; flex: none; position: relative; overflow: hidden; background: #121115; border-radius: var(--radius); border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 8px 22px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .6); display: flex; flex-direction: column; }
   /* Vivid colour that keeps moving behind the glass. */
-  .blob { position: absolute; border-radius: 50%; filter: blur(10px); }
+  .blob { position: absolute; border-radius: 50%; }
   .busy .blob { animation-duration: 3.5s !important; }
   .a { left: -40px; top: 40px; width: 260px; height: 260px; background: #a8395d; opacity: .75; animation: driftA 7s ease-in-out infinite; }
   .b { right: -70px; top: 210px; width: 280px; height: 280px; background: #4e3a8f; opacity: .7; animation: driftB 9s ease-in-out infinite; }
@@ -153,13 +154,17 @@
      across the top edge like light catching a pane. */
   .frost {
     position: relative; margin: 10px; flex: 1; min-height: 0; border-radius: 14px; display: flex; flex-direction: column; overflow: hidden;
-    background: rgba(255, 255, 255, .16);
-    border: 1px solid rgba(255, 255, 255, .32);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 0 0 1px rgba(255, 255, 255, .06), 0 12px 40px rgba(0, 0, 0, .35);
-    backdrop-filter: blur(40px) saturate(1.5) brightness(1.1); -webkit-backdrop-filter: blur(40px) saturate(1.5) brightness(1.1);
+    background: rgba(255, 255, 255, .1);
+    /* Specular rim: bright where light hits the top-left bevel, dim below. */
+    box-shadow: inset 1.5px 1.5px 0 -0.5px rgba(255, 255, 255, .75), inset -1px -1px 0 -0.5px rgba(255, 255, 255, .35),
+      inset 0 0 0 1px rgba(255, 255, 255, .12), inset 0 0 18px rgba(255, 255, 255, .08), 0 14px 40px rgba(0, 0, 0, .4);
+    backdrop-filter: blur(28px) saturate(1.6) brightness(1.08); -webkit-backdrop-filter: blur(28px) saturate(1.6) brightness(1.08);
   }
-  .frost::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 120px; pointer-events: none;
-    background: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0)); }
+  /* A soft specular highlight that drifts slowly across the top of the pane. */
+  .frost::before { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background: radial-gradient(120% 60% at 20% -10%, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0) 55%),
+      radial-gradient(80% 40% at 100% 110%, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 60%); }
+  :global(.liquid-on).frost { background: rgba(255, 255, 255, .06); }
   .frost > :global(*) { position: relative; }
   header { height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid rgba(255, 255, 255, .18); }
   header strong { font-size: 13px; }

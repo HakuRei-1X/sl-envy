@@ -1,6 +1,7 @@
 <script lang="ts">
   // The File menu: project commands, recent projects and autosaved drafts.
   import { ago, autosaves, recentProjects, type Draft, type RecentProject } from './api';
+  import { liquid } from './liquid';
 
   let { canSave, onsrt, onnew, onopen, onopenpath, onautosave, onsave, onimport, onlibrary }: {
     canSave: boolean; onsrt: (out: boolean) => void; onnew: () => void; onopen: () => void; onopenpath: (path: string) => void;
@@ -22,7 +23,7 @@
 <div class="filemenu">
   <button class="ib" class:on={open} aria-expanded={open} aria-haspopup="menu" onclick={toggle}>File</button>
   {#if open}
-    <div class="menu" role="menu">
+    <div class="menu" role="menu" use:liquid={{ radius: 10, strength: 36, blur: 8 }}>
       <button role="menuitem" onclick={run(onnew)}>New project<kbd>Ctrl N</kbd></button>
       <button role="menuitem" onclick={run(onopen)}>Open…<kbd>Ctrl O</kbd></button>
       <button role="menuitem" disabled={!canSave} onclick={run(() => onsave(false))}>Save<kbd>Ctrl S</kbd></button>
