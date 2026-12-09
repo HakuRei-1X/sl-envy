@@ -658,6 +658,8 @@ pub(crate) enum Intent {
     Undo(bool),
     OffTopic,
     Llm,
+    /// Refused by the safety gate before any model sees it.
+    Refused(sl_envy_engine::safety::Concern),
 }
 
 const EDIT_WORDS: &[&str] = &["clip", "video", "caption", "subtitle", "lyric", "music", "audio", "sound", "cut", "trim",
@@ -678,6 +680,7 @@ pub(crate) fn understand(text: &str, project: &Project, playhead: f64) -> Intent
     let t = text.trim().to_lowercase();
     let w = words(&t);
     if w.is_empty() { return Intent::OffTopic; }
+    if let Some(concern) = sl_envy_engine::safety::screen_request(text) { return Intent::Refused(concern); }
     let greeting = ["hi", "hello", "hey", "thanks", "thank", "yo", "bonjour", "salut", "merci"];
     if w.len() <= 3 && w.iter().all(|x| greeting.contains(&x.as_str()) || matches!(x.as_str(), "you" | "céline" | "celine" | "there")) {
         return Intent::Greeting;
@@ -1013,6 +1016,7 @@ impl NativeEditor {
             }
             Intent::Llm => self.celine_llm(ctx, text),
             Intent::OffTopic => self.celine_say(OFF_TOPIC, vec![]),
+            Intent::Refused(concern) => self.celine_say(concern.message(), vec![]),
         }
         ctx.request_repaint();
     }

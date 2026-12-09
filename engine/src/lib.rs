@@ -18,6 +18,7 @@ pub mod preview;
 #[cfg(windows)]
 pub mod process_job;
 pub mod render;
+pub mod safety;
 pub mod session;
 pub mod slow;
 pub mod srt;
