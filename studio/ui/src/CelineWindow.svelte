@@ -9,7 +9,7 @@
 </script>
 
 <div class="solo">
-  <Celine {playhead} popped onkept={(u) => emitAll('celine-kept', u)} onundo={() => emitAll('celine-undo')} onpreview={() => emitAll('celine-preview')}
+  <Celine {playhead} popped onkept={(u) => emitAll('celine-kept', u)} onundo={() => emitAll('celine-undo')} onredo={() => emitAll('celine-redo')} onaction={(n) => emitAll('celine-action', n)} onpreview={() => emitAll('celine-preview')}
     onclose={() => windowAction('close')} />
 </div>
 

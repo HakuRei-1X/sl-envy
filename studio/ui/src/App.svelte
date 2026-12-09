@@ -267,6 +267,8 @@
   onMount(async () => {
     listenAll<Update>('celine-kept', (u) => { current = u; refresh++; });
     listenAll('celine-undo', () => change({ op: 'undo' }));
+    listenAll('celine-redo', () => change({ op: 'redo' }));
+    listenAll<string>('celine-action', (name) => runAction(name));
     listenAll('celine-preview', () => refresh++);
     listenAll('celine-hello', () => emitAll('playhead', playhead));
     onDropFiles((paths) => {
@@ -286,6 +288,12 @@
       say(String(error));
     }
   });
+
+  // Céline presses the app's own buttons by their action-search names.
+  function runAction(name: string) {
+    const a = actions.find((x) => x.name === name && x.enabled !== false);
+    if (a) a.run(); else say(`${name} isn't available right now`);
+  }
 
   const actions = $derived<Action[]>([
     { name: 'New project', detail: 'Start an empty project', run: fresh },
@@ -339,7 +347,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.15</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.16</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -417,7 +425,7 @@
     </section>
     {/if}
 
-    {#if side === 'celine'}<Celine {playhead} onpopout={popOut} onkept={(u) => { current = u; refresh++; }} onundo={() => change({ op: 'undo' })} onpreview={() => refresh++} />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
+    {#if side === 'celine'}<Celine {playhead} onredo={() => change({ op: 'redo' })} onaction={runAction} onpopout={popOut} onkept={(u) => { current = u; refresh++; }} onundo={() => change({ op: 'undo' })} onpreview={() => refresh++} />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
   </div>
 
   <section class="lower glass">

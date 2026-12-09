@@ -291,12 +291,13 @@ async fn celine(handle: tauri::AppHandle, app: State<'_, App>, request: String, 
     celine::step(&handle, "Reading your project");
     let worker = handle.clone();
     let base = project.clone();
-    let (reply, drafts) = tauri::async_runtime::spawn_blocking(move || celine::ask(&worker, &request, &history, &base, playhead))
+    let job = app.captions.clone();
+    let turn = tauri::async_runtime::spawn_blocking(move || celine::ask(&worker, &job, &request, &history, &base, playhead))
         .await.map_err(|e| e.to_string())??;
-    let views = drafts.iter().map(|d| celine::DraftView { title: d.title.clone(), lines: d.lines.clone() }).collect();
+    let views = turn.drafts.iter().map(|d| celine::DraftView { title: d.title.clone(), lines: d.lines.clone() }).collect();
     let snapshot = serde_json::to_vec(&project).unwrap_or_default();
-    *app.drafts.held.lock().unwrap() = Some((snapshot, drafts.into_iter().map(|d| d.project).collect()));
-    Ok(celine::Answer { reply, drafts: views })
+    *app.drafts.held.lock().unwrap() = Some((snapshot, turn.drafts.into_iter().map(|d| d.project).collect()));
+    Ok(celine::Answer { reply: turn.reply, drafts: views, action: turn.action })
 }
 
 /// Shows a draft in the viewer without changing the project (None: stop).

@@ -2,18 +2,20 @@
   // Céline's panel: real chat through the engine's AI core. Drafts are
   // previewed in the viewer and only change the project when kept.
   import { onMount } from 'svelte';
-  import { askCeline, keepDraft, onCelineStep, previewDraft, SETUP, type CelineDraft, type Update } from './api';
+  import { askCeline, keepDraft, onCelineSay, onCelineStep, previewDraft, SETUP, type CelineDraft, type Update } from './api';
   import CelineSettings from './CelineSettings.svelte';
   import { liquid } from './liquid';
   import LavaLamp from './LavaLamp.svelte';
 
-  let { playhead, onkept, onundo, onpreview, popped = false, onpopout, onclose }: {
+  let { playhead, onkept, onundo, onredo, onaction, onpreview, popped = false, onpopout, onclose }: {
     playhead: number;
     popped?: boolean;
     onpopout?: () => void;
     onclose?: () => void;
     onkept: (update: Update) => void;
     onundo: () => void;
+    onredo?: () => void;
+    onaction?: (name: string) => void;
     onpreview: () => void;
   } = $props();
 
@@ -25,9 +27,14 @@
   let draft = $state('');
   let previewing = $state<number | null>(null);
   let body = $state<HTMLElement>();
-  const chips = ['Make the captions bold and bigger', 'Black and white look', 'What can you do?'];
+  const chips = ['Write the lyrics from my music', 'Add captions to the video', 'Cut on the beat', 'Black and white look'];
 
-  onMount(() => onCelineStep((text) => { if (thinking) steps.push(text); }));
+  onMount(() => {
+    const a = onCelineStep((text) => { if (thinking) steps.push(text); });
+    // She tells you what she's about to do before she does it.
+    const b = onCelineSay((text) => { if (thinking) messages.push({ from: 'celine', text }); });
+    return () => { a(); b(); };
+  });
   $effect(() => { void messages.length; void steps.length; body?.scrollTo({ top: body.scrollHeight, behavior: 'smooth' }); });
 
   const history = () => messages.filter((m) => !m.error).map((m) => `${m.from === 'you' ? 'You' : 'Envy'} · ${m.text}`);
@@ -44,6 +51,7 @@
     steps = [];
     try {
       const answer = await askCeline(request, past, playhead);
+      if (answer.action === 'undo') onundo(); else if (answer.action === 'redo') onredo?.(); else if (answer.action) onaction?.(answer.action);
       messages.push({ from: 'celine', text: answer.reply || (answer.drafts.length ? 'Here are some drafts.' : 'I can help with editing and tools in this app.'), drafts: answer.drafts.length ? answer.drafts : undefined });
     } catch (error) {
       const text = String(error);

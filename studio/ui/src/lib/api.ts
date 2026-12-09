@@ -92,7 +92,7 @@ function demoWave(path: string): Wave {
 }
 
 export interface CelineDraft { title: string; lines: string[] }
-export interface CelineAnswer { reply: string; drafts: CelineDraft[] }
+export interface CelineAnswer { reply: string; drafts: CelineDraft[]; action?: string }
 
 /** One chat turn with Céline; `history` holds "You · …" / "Envy · …" lines. */
 export async function askCeline(request: string, history: string[], playhead: number): Promise<CelineAnswer> {
@@ -111,6 +111,12 @@ const celineListeners: ((text: string) => void)[] = [];
 export function onCelineStep(f: (text: string) => void) {
   if (!inTauri) { celineListeners.push(f); return () => celineListeners.splice(celineListeners.indexOf(f), 1); }
   const stop = listen<string>('celine-step', (e) => f(e.payload));
+  return () => { stop.then((u) => u()); };
+}
+/** Céline speaks before she works ("On it: …"); it arrives while the request is still running. */
+export function onCelineSay(f: (text: string) => void) {
+  if (!inTauri) return () => {};
+  const stop = listen<string>('celine-say', (e) => f(e.payload));
   return () => { stop.then((u) => u()); };
 }
 export async function previewDraft(index: number | null): Promise<void> {

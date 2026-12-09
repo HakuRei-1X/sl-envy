@@ -71,9 +71,9 @@ impl Job {
     pub fn cancel(&self) { if let Some(tx) = self.0.lock().unwrap().take() { let _ = tx.send(()); } }
 }
 
-/// Transcribes the timeline's sound into captions, as Classic's Generate does.
-pub fn captions(project: Project, job: &Job) -> Result<Vec<Lyric>, String> {
-    let dir = transcribe::speech_dir().ok_or("Whisper isn't installed. Put the speech folder from SL Envy next to Studio.")?;
+/// Whisper with the user's saved settings, on any source of sound.
+pub fn transcribe(source: transcribe::AudioSource, job: &Job, line_mode: bool) -> Result<Vec<Lyric>, String> {
+    let dir = transcribe::speech_dir().ok_or("Whisper isn't installed. Put the speech folder from SL Envy next to Studio, or run SL-Envy-Offline.exe once so it unpacks.")?;
     let cli = dir.join(if cfg!(windows) { "whisper-cli.exe" } else { "whisper-cli" });
     let p = prefs();
     let installed = transcribe::installed_models(&dir);
@@ -84,14 +84,29 @@ pub fn captions(project: Project, job: &Job) -> Result<Vec<Lyric>, String> {
         .or_else(|| find("Small"))
         .or_else(|| installed.first().cloned())
         .ok_or("No Whisper model found in the speech folder.")?;
-    let mode = match p.caption_mode.as_str() { "word" => transcribe::Mode::Word, "line" => transcribe::Mode::Line, _ => transcribe::Mode::Impact };
+    let mode = if line_mode { transcribe::Mode::Line } else { match p.caption_mode.as_str() { "word" => transcribe::Mode::Word, "line" => transcribe::Mode::Line, _ => transcribe::Mode::Impact } };
     let (tx, rx) = mpsc::channel();
     job.cancel();
     *job.0.lock().unwrap() = Some(tx);
-    let result = transcribe::recognize(transcribe::AudioSource::Timeline(project), &cli, &model, &p.language,
-        mode, p.lead_in.clamp(0.0, 0.5), p.word_alignment, &rx);
+    let result = transcribe::recognize(source, &cli, &model, &p.language, mode, p.lead_in.clamp(0.0, 0.5), p.word_alignment && !line_mode, &rx);
     job.0.lock().unwrap().take();
     result
+}
+
+/// Transcribes the timeline's sound into captions, as Classic's Generate does.
+pub fn captions(project: Project, job: &Job) -> Result<Vec<Lyric>, String> {
+    transcribe(transcribe::AudioSource::Timeline(project), job, false)
+}
+
+/// Lyrics from the music itself: the main song, or the first music track.
+pub fn music_lyrics(project: &Project, job: &Job) -> Result<Vec<Lyric>, String> {
+    let (path, selected) = match (&project.song, project.audio_tracks.first()) {
+        (Some(song), _) => (song.clone(), None),
+        (None, Some(track)) => (track.path.clone(), Some(0)),
+        _ => return Err("There's no music on the timeline.".into()),
+    };
+    let source = transcribe::external_source(path, project, selected)?;
+    transcribe(source, job, true)
 }
 
 /// Finds the beats of the song (or first audio track) the timeline plays.
