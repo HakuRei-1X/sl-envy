@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { edit as applyEdit, openProject, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
+  import { edit as applyEdit, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
   import Timeline from './lib/Timeline.svelte';
   import Celine from './lib/Celine.svelte';
@@ -13,6 +13,28 @@
   let tool = $state<'select' | 'blade'>('select');
   let snap = $state(true);
   let snapBeats = $state(false);
+  let playing = $state(false);
+  let viewerSize = $state({ w: 0, h: 0 });
+
+  async function play() {
+    if (!project || playing) return;
+    try {
+      const started = await startPlayback(playhead, viewerSize.w || 960, viewerSize.h || 540);
+      playing = true;
+      if (started.note) say(started.note);
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
+  async function stop() {
+    if (!playing) return;
+    playing = false;
+    const at = await pausePlayback();
+    if (at !== null && project) playhead = Math.min(at, project.duration);
+  }
+
+  const toggle = () => (playing ? stop() : play());
   let notice = $state<string | null>(null);
   let showCeline = $state(true);
   let page = $state('Edit');
@@ -27,6 +49,7 @@
 
   async function open(path?: string) {
     try {
+      await stop();
       const opened = await openProject(path);
       if (opened) {
         current = opened;
@@ -40,6 +63,7 @@
 
   async function change(edit: Edit) {
     if (!current) return;
+    if (playing) await stop();
     try {
       const next = await applyEdit(edit);
       if (!next) return;
@@ -75,6 +99,11 @@
     if ((event.target as HTMLElement).tagName === 'INPUT') return;
     const frame = 1 / (project?.fps || 30);
     const k = event.key.toLowerCase();
+    if (k === ' ' || k === 'k' || (k === 'l' && !event.ctrlKey)) {
+      event.preventDefault();
+      if (k === ' ') toggle(); else if (k === 'k') stop(); else play();
+      return;
+    }
     if (event.ctrlKey && k === 'o') { event.preventDefault(); open(); }
     else if (event.ctrlKey && k === 's') { event.preventDefault(); save(event.shiftKey); }
     else if (event.ctrlKey && (k === 'y' || (k === 'z' && event.shiftKey))) { event.preventDefault(); change({ op: 'redo' }); }
@@ -91,6 +120,13 @@
   }
 
   onMount(async () => {
+    onFrame((e) => { if (playing && !e.error) playhead = e.at; });
+    onStopped((e) => {
+      playing = false;
+      if (project) playhead = Math.min(e.at, project.duration);
+      if (e.error) say(e.error);
+    });
+    onNotice(say);
     try {
       current = await startupProject();
     } catch (error) {
@@ -142,10 +178,10 @@
 
     <section class="monitor" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
-      <Viewer {project} {playhead} />
+      <Viewer {project} {playhead} {playing} bind:size={viewerSize} />
       <div class="transport">
         <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
-        <button class="play" aria-label="Play" disabled title="Playback with sound comes next; drag on the timeline to scrub">▶</button>
+        <button class="play" aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space, K, L)" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
         <button class="ib" aria-label="Forward one second" onclick={() => step(1)} disabled={!project}>⏭</button>
       </div>
     </section>

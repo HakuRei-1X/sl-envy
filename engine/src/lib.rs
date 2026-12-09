@@ -1,5 +1,7 @@
 //! The Sl-Envy engine: everything that is not drawing the editor. The egui app
 //! uses it today and a Tauri app can use it the same way.
+#[cfg(feature = "audio")]
+pub mod audio;
 pub mod beats;
 pub mod clip_edit;
 pub mod color;

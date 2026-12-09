@@ -459,6 +459,7 @@ fn playback_opens_clip_and_delivers_frames_and_audio() {
     let project=Project {fps:clip.fps.clamp(24.0,240.0),clips:vec![clip],..Default::default()};
     let ctx=eframe::egui::Context::default();
     let player=crate::player::VideoPlayer::new();
+    use crate::audio::AudioUi;
     let mut audio=crate::audio::AudioPreview::new();
     audio.refresh(&project,&ctx);
     let deadline=Instant::now()+Duration::from_secs(60);

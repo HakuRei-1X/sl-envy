@@ -25,6 +25,8 @@ struct Shared {
     revision: u64,
     wanted: Option<Request>,
     latest: Option<Arc<Vec<u8>>>,
+    /// Numbers every picture the page hears about, from either source.
+    shown: u64,
 }
 
 /// What the page hears when a picture is ready (or failed).
@@ -37,6 +39,7 @@ struct FrameEvent {
 }
 
 pub struct Frames {
+    app: AppHandle,
     shared: Arc<(Mutex<Shared>, Condvar)>,
 }
 
@@ -44,11 +47,23 @@ impl Frames {
     pub fn start(app: AppHandle) -> Self {
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let worker = Arc::clone(&shared);
+        let handle = app.clone();
         thread::Builder::new()
             .name("studio-preview".into())
-            .spawn(move || run(app, worker))
+            .spawn(move || run(handle, worker))
             .expect("start the preview worker");
-        Self { shared }
+        Self { app, shared }
+    }
+
+    /// Shows a picture from playback right away.
+    pub fn show(&self, jpeg: Vec<u8>, at: f64) {
+        let id = {
+            let mut shared = self.shared.0.lock().unwrap();
+            shared.latest = Some(Arc::new(jpeg));
+            shared.shown += 1;
+            shared.shown
+        };
+        let _ = self.app.emit("frame", FrameEvent { id, at, ms: 0, error: None });
     }
 
     pub fn set_project(&self, project: Project) {
@@ -74,7 +89,6 @@ impl Frames {
 fn run(app: AppHandle, shared: Arc<(Mutex<Shared>, Condvar)>) {
     let (lock, wake) = &*shared;
     let mut done: Option<(Request, u64)> = None;
-    let mut id = 0;
     loop {
         let (request, project, revision) = {
             let mut state = lock.lock().unwrap();
@@ -89,15 +103,14 @@ fn run(app: AppHandle, shared: Arc<(Mutex<Shared>, Condvar)>) {
         let began = Instant::now();
         let result = preview::still_jpeg(&project, request.width, request.height, request.at);
         done = Some((request, revision));
-        id += 1;
-        let error = match result {
-            Ok(jpeg) => {
-                let mut state = lock.lock().unwrap();
-                if state.revision != revision { continue; }
-                state.latest = Some(Arc::new(jpeg));
-                None
+        let (id, error) = {
+            let mut state = lock.lock().unwrap();
+            if state.revision != revision { continue; }
+            state.shown += 1;
+            match result {
+                Ok(jpeg) => { state.latest = Some(Arc::new(jpeg)); (state.shown, None) }
+                Err(error) => (state.shown, Some(error)),
             }
-            Err(error) => Some(error),
         };
         let _ = app.emit("frame", FrameEvent { id, at: request.at, ms: began.elapsed().as_millis() as u64, error });
     }

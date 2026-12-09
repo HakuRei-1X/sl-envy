@@ -3,16 +3,19 @@
 //! commands; pictures come back over the `slenvy://` protocol.
 mod edit;
 mod frames;
+mod player;
 mod view;
 
 use edit::{update, DragRequest, DragResult, Edit, Session, Update};
 use frames::Frames;
-use std::{path::PathBuf, sync::Mutex};
+use player::{Player, Started};
+use std::{path::PathBuf, sync::{Arc, Mutex}};
 use tauri::{http, Manager, State};
 
 struct App {
     session: Mutex<Option<Session>>,
-    frames: Frames,
+    frames: Arc<Frames>,
+    player: Player,
 }
 
 fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
@@ -32,6 +35,8 @@ fn open_project(app: State<'_, App>, path: Option<String>) -> Result<Option<Upda
     };
     let session = Session::open(path)?;
     let opened = update(&session);
+    app.player.pause();
+    app.player.set_project(&session.project);
     app.frames.set_project(session.project.clone());
     *app.session.lock().unwrap() = Some(session);
     Ok(Some(opened))
@@ -63,10 +68,26 @@ fn drag(app: State<'_, App>, request: DragRequest) -> Result<DragResult, String>
 #[tauri::command]
 fn edit(app: State<'_, App>, edit: Edit) -> Result<Option<Update>, String> {
     with_session(&app, |session| {
+        app.player.pause();
         if !session.apply(edit)? { return Ok(None); }
+        app.player.set_project(&session.project);
         app.frames.set_project(session.project.clone());
         Ok(Some(update(session)))
     })
+}
+
+/// Plays from `at` with sound. Pictures arrive as `frame` events; `stopped`
+/// comes when playback reaches the end.
+#[tauri::command]
+fn play(app: State<'_, App>, at: f64, width: u32, height: u32) -> Result<Started, String> {
+    let project = app.session.lock().unwrap().as_ref().map(|s| s.project.clone()).ok_or("Open a project first.")?;
+    app.player.play(project, Arc::clone(&app.frames), at, width, height)
+}
+
+/// Stops playback; returns where it stopped.
+#[tauri::command]
+fn pause(app: State<'_, App>) -> Option<f64> {
+    app.player.pause()
 }
 
 /// Saves the project; `save_as` asks for a new file and keeps the old one.
@@ -90,7 +111,11 @@ fn main() {
     tauri::Builder::default()
         .setup(|tauri_app| {
             let handle = tauri_app.handle().clone();
-            tauri_app.manage(App { session: Mutex::default(), frames: Frames::start(handle) });
+            tauri_app.manage(App {
+                session: Mutex::default(),
+                frames: Arc::new(Frames::start(handle.clone())),
+                player: Player::start(handle),
+            });
             Ok(())
         })
         .register_uri_scheme_protocol("slenvy", |ctx, request| {
@@ -106,7 +131,7 @@ fn main() {
                 None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, save])
+        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

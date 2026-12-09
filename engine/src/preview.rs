@@ -4,7 +4,7 @@
 use crate::{media, model::Project, render};
 use std::{
     collections::HashMap,
-    io::Read,
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
@@ -79,6 +79,77 @@ fn source_duration(path: &Path) -> Option<f64> {
     duration
 }
 
+/// A running picture stream for playback: JPEGs at `rate` per second from `at`,
+/// through the live preview graph. FFmpeg stops when this is dropped.
+pub struct Stream {
+    child: std::process::Child,
+    reader: BufReader<std::process::ChildStdout>,
+    _job: render::RenderJob,
+}
+
+impl Stream {
+    pub fn start(project: &Project, width: u32, height: u32, at: f64, rate: f64) -> Result<Self, String> {
+        if project.clips.is_empty() {
+            return Err("The project has no video yet.".into());
+        }
+        let (width, height) = (even(width), even(height));
+        let job = render::prepare_live_preview(project, width, height, at, rate)?;
+        let mut cmd = media::background_ffmpeg();
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-filter_complex_threads", "4"]);
+        render::add_preview_inputs(&mut cmd, project, None);
+        cmd.arg(media::graph_file_option()).arg(&job.script)
+            .args(["-map", "[vout]", "-an", "-ss"]).arg(format!("{at:.6}"));
+        if media::graph_file_option() == "-/filter_complex" {
+            cmd.args(["-fps_mode", "passthrough"]);
+        } else {
+            cmd.args(["-vsync", "0"]);
+        }
+        cmd.args(["-pix_fmt", "yuvj420p", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "-"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = cmd.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))?;
+        let reader = BufReader::with_capacity(1 << 20, child.stdout.take().unwrap());
+        Ok(Self { child, reader, _job: job })
+    }
+
+    /// The next picture, or None at the end of the stream.
+    pub fn next_jpeg(&mut self) -> Result<Option<Vec<u8>>, String> {
+        next_jpeg(&mut self.reader)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Reads one JPEG from an MJPEG pipe, from its start marker to its end marker.
+/// Inside the compressed data 0xFF is always followed by 0x00 or a restart
+/// marker, so the first end marker ends the picture.
+fn next_jpeg(reader: &mut impl Read) -> Result<Option<Vec<u8>>, String> {
+    let mut jpeg = Vec::with_capacity(64 * 1024);
+    let mut byte = [0u8; 1];
+    let mut last = 0u8;
+    loop {
+        match reader.read(&mut byte) {
+            Ok(0) => return Ok(None),
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+        if jpeg.is_empty() {
+            if last == 0xFF && byte[0] == 0xD8 { jpeg.extend_from_slice(&[0xFF, 0xD8]); }
+            last = byte[0];
+            continue;
+        }
+        jpeg.push(byte[0]);
+        if last == 0xFF && byte[0] == 0xD9 { return Ok(Some(jpeg)); }
+        last = byte[0];
+    }
+}
+
 fn even(v: u32) -> u32 {
     (v.clamp(64, 3840) / 2) * 2
 }
@@ -106,5 +177,22 @@ mod tests {
         let jpeg = still_jpeg(&project, 320, 180, 1.0).unwrap();
         assert!(jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.ends_with(&[0xFF, 0xD9]), "{} bytes", jpeg.len());
         assert!(still_jpeg(&Project::default(), 320, 180, 0.0).is_err());
+
+        let mut stream = Stream::start(&project, 320, 180, 1.0, 10.0).unwrap();
+        let mut count = 0;
+        while let Some(jpeg) = stream.next_jpeg().unwrap() {
+            assert!(jpeg.starts_with(&[0xFF, 0xD8]) && jpeg.ends_with(&[0xFF, 0xD9]));
+            count += 1;
+        }
+        assert!((9..=11).contains(&count), "one second at 10 fps gave {count} pictures");
+    }
+
+    #[test]
+    fn splits_concatenated_jpegs() {
+        let data = [0x00, 0xFF, 0xD8, 0x01, 0xFF, 0x00, 0xFF, 0xD9, 0xFF, 0xD8, 0x02, 0xFF, 0xD9, 0x07];
+        let mut reader = &data[..];
+        assert_eq!(next_jpeg(&mut reader).unwrap().unwrap(), [0xFF, 0xD8, 0x01, 0xFF, 0x00, 0xFF, 0xD9]);
+        assert_eq!(next_jpeg(&mut reader).unwrap().unwrap(), [0xFF, 0xD8, 0x02, 0xFF, 0xD9]);
+        assert_eq!(next_jpeg(&mut reader).unwrap(), None);
     }
 }

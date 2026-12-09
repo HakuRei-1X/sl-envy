@@ -3,6 +3,7 @@
 use sl_envy_engine::{clip_edit, export, fonts, keyframe, legacy, media, model, render, srt, storage};
 #[cfg(windows)]
 use sl_envy_engine::process_job;
+use audio::AudioUi;
 use beats::MarksUi;
 use effects::VideoEffectsUi;
 use encoding::SettingsUi;

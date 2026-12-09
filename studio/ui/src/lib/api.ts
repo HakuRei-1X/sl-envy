@@ -44,6 +44,43 @@ export async function drag(request: DragRequest): Promise<DragResult> {
   return invoke<DragResult>('drag', { request });
 }
 
+export interface Started { sound: boolean; note: string | null }
+export interface Stopped { at: number; error: string | null }
+
+let demoTimer: ReturnType<typeof setInterval> | undefined;
+let demoAt = 0;
+const demoStopped: ((e: Stopped) => void)[] = [];
+
+export async function play(at: number, width: number, height: number): Promise<Started> {
+  if (inTauri) return invoke<Started>('play', { at, width: Math.round(width), height: Math.round(height) });
+  clearInterval(demoTimer);
+  const began = performance.now();
+  const end = demo.project?.duration ?? 0;
+  demoTimer = setInterval(() => {
+    demoAt = at + (performance.now() - began) / 1000;
+    if (demoAt >= end) { clearInterval(demoTimer); demoStopped.forEach((f) => f({ at: end, error: null })); return; }
+    demoListeners.forEach((f) => f({ id: ++demoId, at: demoAt, ms: 0, error: null }));
+  }, 1000 / 30);
+  return { sound: false, note: null };
+}
+
+export async function pause(): Promise<number | null> {
+  if (inTauri) return invoke<number | null>('pause');
+  clearInterval(demoTimer);
+  return demoAt;
+}
+
+export async function onStopped(f: (e: Stopped) => void): Promise<() => void> {
+  if (inTauri) return listen<Stopped>('stopped', (e) => f(e.payload));
+  demoStopped.push(f);
+  return () => demoStopped.splice(demoStopped.indexOf(f), 1);
+}
+
+export async function onNotice(f: (text: string) => void): Promise<() => void> {
+  if (inTauri) return listen<string>('notice', (e) => f(e.payload));
+  return () => {};
+}
+
 export async function save(saveAs: boolean): Promise<Update | null> {
   if (!inTauri) return demo.update('Saved locally');
   return invoke<Update | null>('save', { saveAs });

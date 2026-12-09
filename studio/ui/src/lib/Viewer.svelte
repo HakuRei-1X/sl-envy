@@ -2,7 +2,12 @@
   import { onMount } from 'svelte';
   import { frameUrl, inTauri, onFrame, requestFrame, type ProjectView } from './api';
 
-  let { project, playhead }: { project: ProjectView | null; playhead: number } = $props();
+  let {
+    project,
+    playhead,
+    playing = false,
+    size = $bindable({ w: 0, h: 0 }),
+  }: { project: ProjectView | null; playhead: number; playing?: boolean; size?: { w: number; h: number } } = $props();
 
   let boxWidth = $state(0);
   let boxHeight = $state(0);
@@ -20,7 +25,12 @@
 
   // Ask for a new picture whenever the time, the project or the viewer size changes.
   $effect(() => {
-    if (!project || fit.w < 8) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    size = { w: fit.w * dpr, h: fit.h * dpr };
+  });
+
+  $effect(() => {
+    if (!project || fit.w < 8 || playing) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     waiting = true;
     requestFrame(playhead, fit.w * dpr, fit.h * dpr);
@@ -57,7 +67,7 @@
       if (event.id < latest) return;
       latest = event.id;
       waiting = false;
-      renderMs = event.ms;
+      if (event.ms > 0) renderMs = event.ms;
       error = event.error;
       if (event.error) return;
       if (!inTauri) { draw(null, event.at); return; }
@@ -75,7 +85,7 @@
       <canvas bind:this={canvas} aria-label="Program monitor"></canvas>
       {#if error}<p class="error">{error}</p>{/if}
     </div>
-    <span class="stat mono" class:busy={waiting}>{renderMs === null ? 'Rendering…' : `${renderMs} ms`}</span>
+    {#if !playing}<span class="stat mono" class:busy={waiting}>{renderMs === null ? 'Rendering…' : `${renderMs} ms`}</span>{/if}
   {:else}
     <p class="empty">Open a project to see it here.</p>
   {/if}
