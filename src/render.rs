@@ -437,6 +437,43 @@ fn fx_noise(seed: u32) -> f32 {
     (x % 10_000) as f32 / 10_000.0
 }
 
+/// Moves a line's explicit \\pos or \\move sideways by `dx` pixels. None when the tags place
+/// the line implicitly.
+fn shift_position(tags: &str, dx: f32) -> Option<String> {
+    for name in [r"\pos(", r"\move("] {
+        let Some(at) = tags.find(name) else { continue };
+        let open = at + name.len();
+        let close = open + tags[open..].find(')')?;
+        let mut args: Vec<String> = tags[open..close].split(',').map(|a| a.trim().to_owned()).collect();
+        for i in [0, 2] {
+            if i < args.len() && (name == r"\move(" || i == 0) {
+                let v: f32 = args[i].parse().ok()?;
+                args[i] = format!("{:.1}", v + dx);
+            }
+        }
+        return Some(format!("{}{}{}", &tags[..open], args.join(","), &tags[close..]));
+    }
+    None
+}
+
+/// Deterministic torn-slice bursts for the glitch RGB split: (start ms, end ms, band top and
+/// thickness as a fraction of the line height, sideways direction).
+fn glitch_slices(amount: f32, duration_ms: f64, start: f64) -> Vec<(i64, i64, f32, f32, f32)> {
+    let mut bands = Vec::new();
+    let steps = ((duration_ms / 90.0) as u32).clamp(1, 200);
+    let seed = (start * 100.0) as u32;
+    for i in 0..steps {
+        if fx_noise(i * 17 + seed) >= 0.12 * amount + 0.02 || bands.len() >= 24 { continue; }
+        let on = i64::from(i) * 90;
+        let off = on + 60 + (fx_noise(i * 3 + seed + 5) * 90.0) as i64;
+        let top = fx_noise(i * 11 + seed + 7) * 0.85;
+        let thick = 0.06 + fx_noise(i * 19 + seed + 2) * 0.14;
+        let dx = if fx_noise(i * 23 + seed + 1) < 0.5 { -1.0 } else { 1.0 };
+        bands.push((on, off.min(duration_ms as i64), top, thick, dx));
+    }
+    bands
+}
+
 /// Tags shared by every layer of a line: entrance scale pop, 3D drift,
 /// glitch jitter and the size pulse on beats.
 fn fx_shared_tags(fx: &crate::model::TextFx, duration_ms: f64, enter_ms: f64, start: f64, beats: &[f64]) -> String {
@@ -712,15 +749,33 @@ fn subtitles_pass(project:&Project, available:impl Fn(&str)->bool, pass:Option<(
         };
         let content = if !revealing && !fx.karaoke { fx_wave(&content, &fx, duration_ms) } else { content };
         if fx.rgb_split > 0.5 {
-            // Red and cyan ghosts: shadow-only copies offset left and right.
-            let d = fx.rgb_split.clamp(0.0, 100.0) / 100.0 * 30.0 * h as f32 / 1080.0;
+            // Red and cyan ghosts offset left and right. Each ghost carries a ring in its own
+            // color as wide as the letter outline, so the fringe shows past the outline instead
+            // of hiding behind it. Ghosts reveal with the letters and follow any slide or drift.
+            let amount = fx.rgb_split.clamp(0.0, 100.0) / 100.0;
+            // Offset follows the letter size, so small captions do not read as two copies.
+            let d = (amount * 0.2 * style.size).max(1.5);
+            let ring = if style.outline_enabled { style.outline.max(2.0) } else { 2.0 };
             let [xp, yp] = style.anchor_pct();
-            let (x, y) = ((w as f32 * xp / 100.0).round() as i32, (h as f32 * yp / 100.0).round() as i32);
-            let base = anim.replace(&format!(r"\pos({x},{y})"), "");
-            if !base.contains(r"\move(") {
-                for (layer, color, dx) in [(-3, "&H2828FF&", d), (-2, "&HFFFF00&", -d)] {
-                    writeln!(events, "Dialogue: {layer},{t0},{t1},{main_name},,0,0,0,,{{{base}\\pos({:.1},{y})\\1c{color}\\1a&H40&\\bord0\\shad0\\blur0.8}}{content}", x as f32 + dx).unwrap();
-                }
+            let (x, y) = (w as f32 * xp / 100.0, h as f32 * yp / 100.0);
+            for (layer, color, dx) in [(-3, "&H2828FF&", d), (-2, "&HFFFF00&", -d)] {
+                let placed = shift_position(&anim, dx).unwrap_or_else(|| format!(r"{anim}\pos({:.1},{y:.1})", x + dx));
+                let text = reveal_text(&content, duration_ms, &style, &[('1', 0x20), ('3', 0x20)]);
+                writeln!(events, "Dialogue: {layer},{t0},{t1},{main_name},,0,0,0,,{{{placed}\\1c{color}\\3c{color}\\1a&H20&\\3a&H20&\\bord{ring:.1}\\shad0\\blur1.2}}{text}").unwrap();
+            }
+            // Torn slices: thin bands of the letters jump sideways for a few frames at a time.
+            let line_h = style.size.max(10.0) * 1.15 * (content.matches(r"\N").count() + 1) as f32;
+            for (on, off, top, thick, dx) in glitch_slices(amount, duration_ms, start) {
+                let text_top = match style.vertical_position() {
+                    crate::model::VerticalPosition::Bottom => y - line_h,
+                    crate::model::VerticalPosition::Middle => y - line_h * 0.5,
+                    crate::model::VerticalPosition::Top => y,
+                };
+                let top = text_top + top * line_h;
+                let thick = (thick * line_h).max(2.0);
+                let Some(placed) = shift_position(&pinned, dx * d * 2.5) else { continue };
+                writeln!(events, "Dialogue: 4,{t0},{t1},{main_name},,0,0,0,,{{{placed}\\bord0\\shad0\\clip(0,{top:.0},{w},{:.0})\\alpha&HFF&\\t({on},{},\\alpha&H00&)\\t({off},{},\\alpha&HFF&)}}{content}",
+                    top + thick, on + 1, off + 1).unwrap();
             }
         }
         // Every glow layer has the SAME text animation as the foreground, so the
@@ -1687,6 +1742,25 @@ mod tests {
         };
         assert!((sampled.iter().sum::<f64>() - weights.iter().sum::<f64>()).abs() < 1e-10);
         assert!((time_weighted(&sampled, 60.0) - time_weighted(&weights, 140.0)).abs() < 1e-10);
+    }
+
+    #[test]
+    fn glitch_split_ringed_ghosts_follow_motion_and_tear_slices() {
+        let mut p = example();
+        p.lyrics[0].end = 4.0;
+        p.style.apply_text_fx("Glitch");
+        p.style.animation = "slide_left".into();
+        let ass = subtitles_ass(&p);
+        let ghosts: Vec<&str> = ass.lines().filter(|l| l.starts_with("Dialogue: -3") || l.starts_with("Dialogue: -2")).collect();
+        assert_eq!(ghosts.len(), 2, "{ass}");
+        assert!(ghosts.iter().all(|g| g.contains(r"\move(") && g.contains(r"\3c")), "{ghosts:?}");
+        assert!(ass.lines().any(|l| l.starts_with("Dialogue: 4") && l.contains(r"\clip(")), "{ass}");
+        assert_eq!(shift_position(r"\fad(1,2)\pos(10,20)", 5.0).as_deref(), Some(r"\fad(1,2)\pos(15.0,20)"));
+        assert_eq!(shift_position(r"\move(10,20,30,40,0,500)", -5.0).as_deref(), Some(r"\move(5.0,20,25.0,40,0,500)"));
+        if let Ok(path) = std::env::var("SLENVY_DUMP_ASS") {
+            p.style.animation = "none".into();
+            std::fs::write(path, subtitles_ass(&p)).unwrap();
+        }
     }
 
     #[test]
