@@ -3,7 +3,18 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-export interface Item { name: string; start: number; end: number; track: number }
+export type ItemKind = 'clip' | 'lyric' | 'audio' | 'image' | 'slow' | 'adjustment' | 'cinema';
+export interface ItemId { kind: ItemKind; index: number }
+export interface Item { id: ItemId | null; name: string; start: number; end: number; track: number }
+export type Handle = 'left' | 'body' | 'right';
+export interface Update { project: ProjectView; can_undo: boolean; can_redo: boolean; status: string }
+export type Edit =
+  | { op: 'times'; item: ItemId; start: number; end: number; track_delta?: number }
+  | { op: 'split'; at: number; snap_beats: boolean }
+  | { op: 'delete'; item: ItemId }
+  | { op: 'undo' } | { op: 'redo' };
+export interface DragRequest { item: ItemId; handle: Handle; delta: number; scale: number; snap: boolean; snap_beats: boolean; playhead: number; bypass: boolean }
+export interface DragResult { start: number; end: number; snapped: [number, string] | null }
 export interface MediaItem { name: string; kind: 'video' | 'audio' | 'image'; color: string | null }
 export interface ProjectView {
   name: string; path: string; duration: number; fps: number; width: number; height: number;
@@ -13,14 +24,29 @@ export interface FrameEvent { id: number; at: number; ms: number; error: string 
 
 export const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-export async function openProject(path?: string): Promise<ProjectView | null> {
-  if (!inTauri) return demoProject();
-  return invoke<ProjectView | null>('open_project', { path: path ?? null });
+export async function openProject(path?: string): Promise<Update | null> {
+  if (!inTauri) return demo.open();
+  return invoke<Update | null>('open_project', { path: path ?? null });
 }
 
-export async function startupProject(): Promise<ProjectView | null> {
+export async function startupProject(): Promise<Update | null> {
   if (!inTauri) return null;
-  return invoke<ProjectView | null>('startup_project');
+  return invoke<Update | null>('startup_project');
+}
+
+export async function edit(change: Edit): Promise<Update | null> {
+  if (!inTauri) return demo.edit(change);
+  return invoke<Update | null>('edit', { edit: change });
+}
+
+export async function drag(request: DragRequest): Promise<DragResult> {
+  if (!inTauri) return demo.drag(request);
+  return invoke<DragResult>('drag', { request });
+}
+
+export async function save(saveAs: boolean): Promise<Update | null> {
+  if (!inTauri) return demo.update('Saved locally');
+  return invoke<Update | null>('save', { saveAs });
 }
 
 export function requestFrame(at: number, width: number, height: number) {
@@ -44,6 +70,51 @@ export async function onFrame(f: (e: FrameEvent) => void): Promise<() => void> {
   return () => demoListeners.splice(demoListeners.indexOf(f), 1);
 }
 
+// A small stand-in for the Rust session, for checking the page in a browser.
+const demo = {
+  project: null as ProjectView | null,
+  past: [] as string[],
+  future: [] as string[],
+  open(): Update { this.project = demoProject(); this.past = []; this.future = []; return this.update('Local project'); },
+  update(status = 'Unsaved changes'): Update {
+    return { project: structuredClone(this.project!), can_undo: this.past.length > 0, can_redo: this.future.length > 0, status };
+  },
+  list(kind: ItemKind): Item[] {
+    const p = this.project!;
+    return kind === 'clip' ? p.clips : kind === 'lyric' ? p.lyrics : kind === 'audio' ? p.audio : p.images;
+  },
+  drag(r: DragRequest): DragResult {
+    const item = this.list(r.item.kind)[r.item.index];
+    const len = item.end - item.start;
+    if (r.handle === 'body') return { start: Math.max(0, item.start + r.delta), end: Math.max(0, item.start + r.delta) + len, snapped: null };
+    if (r.handle === 'left') return { start: Math.min(item.end - 0.1, Math.max(0, item.start + r.delta)), end: item.end, snapped: null };
+    return { start: item.start, end: Math.max(item.start + 0.1, item.end + r.delta), snapped: null };
+  },
+  edit(change: Edit): Update | null {
+    const p = this.project!;
+    if (change.op === 'undo' || change.op === 'redo') {
+      const [from, to] = change.op === 'undo' ? [this.past, this.future] : [this.future, this.past];
+      const state = from.pop();
+      if (!state) return null;
+      to.push(JSON.stringify(p));
+      this.project = JSON.parse(state);
+      return this.update();
+    }
+    this.past.push(JSON.stringify(p));
+    this.future = [];
+    if (change.op === 'times') Object.assign(this.list(change.item.kind)[change.item.index], { start: change.start, end: change.end });
+    if (change.op === 'delete') this.list(change.item.kind).splice(change.item.index, 1);
+    if (change.op === 'split') {
+      const i = p.clips.findIndex((c) => change.at > c.start + 0.05 && change.at < c.end - 0.05);
+      if (i < 0) { this.past.pop(); return null; }
+      p.clips.splice(i + 1, 0, { ...p.clips[i], start: change.at });
+      p.clips[i].end = change.at;
+    }
+    for (const kind of ['clip', 'lyric', 'audio', 'image'] as ItemKind[]) this.list(kind).forEach((it, index) => { if (it.id) it.id = { kind, index }; });
+    return this.update();
+  },
+};
+
 function demoProject(): ProjectView {
   const beats = Array.from({ length: 96 }, (_, i) => 0.25 + i * 0.469);
   return {
@@ -51,16 +122,16 @@ function demoProject(): ProjectView {
     media: ['tour.mp4', 'afterglow.mp4', 'nightfall.wav', 'b-roll 01.mp4', 'b-roll 02.mp4', 'crowd.mp4', 'stage.mp4', 'drone.mp4', 'logo.png']
       .map((name) => ({ name, kind: name.endsWith('.wav') ? 'audio' : name.endsWith('.png') ? 'image' : 'video', color: null })),
     clips: [
-      { name: 'tour.mp4', start: 0, end: 13, track: 0 },
-      { name: 'afterglow.mp4', start: 13, end: 33, track: 0 },
-      { name: 'b-roll 01.mp4', start: 33, end: 45, track: 0 },
+      { id: { kind: 'clip', index: 0 }, name: 'tour.mp4', start: 0, end: 13, track: 0 },
+      { id: { kind: 'clip', index: 1 }, name: 'afterglow.mp4', start: 13, end: 33, track: 0 },
+      { id: { kind: 'clip', index: 2 }, name: 'b-roll 01.mp4', start: 33, end: 45, track: 0 },
     ],
     lyrics: [
-      { name: 'FOLLOW THE LIGHT', start: 4.5, end: 12.5, track: 0 },
-      { name: 'INTO THE AFTERGLOW', start: 15, end: 24, track: 0 },
-      { name: 'WE WERE NEVER ALONE', start: 27, end: 35, track: 0 },
+      { id: { kind: 'lyric', index: 0 }, name: 'FOLLOW THE LIGHT', start: 4.5, end: 12.5, track: 0 },
+      { id: { kind: 'lyric', index: 1 }, name: 'INTO THE AFTERGLOW', start: 15, end: 24, track: 0 },
+      { id: { kind: 'lyric', index: 2 }, name: 'WE WERE NEVER ALONE', start: 27, end: 35, track: 0 },
     ],
-    audio: [{ name: 'nightfall.wav', start: 0, end: 45, track: 0 }],
+    audio: [{ id: null, name: 'nightfall.wav', start: 0, end: 45, track: 0 }],
     images: [], beats,
   };
 }

@@ -7,6 +7,7 @@ pub mod effects;
 pub mod encoding;
 pub mod export;
 pub mod fonts;
+pub mod items;
 pub mod keyframe;
 pub mod legacy;
 pub mod media;
@@ -15,6 +16,7 @@ pub mod preview;
 #[cfg(windows)]
 pub mod process_job;
 pub mod render;
+pub mod session;
 pub mod slow;
 pub mod srt;
 pub mod storage;

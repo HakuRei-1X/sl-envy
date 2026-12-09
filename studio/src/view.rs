@@ -1,6 +1,6 @@
 //! What the page needs to draw a project: plain numbers and names, no engine types.
 use serde::Serialize;
-use sl_envy_engine::{beats, model::Project};
+use sl_envy_engine::{beats, items::Item as Id, model::Project};
 use std::path::Path;
 
 #[derive(Serialize)]
@@ -29,6 +29,8 @@ pub struct MediaItem {
 
 #[derive(Serialize)]
 pub struct Item {
+    /// What to send back to edit it; None for things this page can't edit yet.
+    pub id: Option<Id>,
     pub name: String,
     pub start: f64,
     pub end: f64,
@@ -44,7 +46,7 @@ fn hex(rgb: Option<[u8; 3]>) -> Option<String> {
 }
 
 impl ProjectView {
-    pub fn new(project: &Project, path: &Path) -> Self {
+    pub fn new(project: &Project, path: Option<&Path>) -> Self {
         let duration = project.duration();
         let full = project.full_duration();
         let mut media: Vec<MediaItem> = Vec::new();
@@ -68,30 +70,30 @@ impl ProjectView {
             add(&image.path, &image.name, "image", None);
         }
         let clips = project.clips.iter().zip(project.clip_starts())
-            .map(|(clip, start)| Item { name: clip.name.clone(), start, end: start + clip.duration(), track: clip.track })
+            .enumerate().map(|(i, (clip, start))| Item { id: Some(Id::Clip(i)), name: clip.name.clone(), start, end: start + clip.duration(), track: clip.track })
             .collect();
-        let lyrics = project.lyrics.iter()
-            .map(|line| Item { name: line.text.clone(), start: line.start, end: line.end, track: 0 })
+        let lyrics = project.lyrics.iter().enumerate()
+            .map(|(i, line)| Item { id: Some(Id::Lyric(i)), name: line.text.clone(), start: line.start, end: line.end, track: 0 })
             .collect();
         let mut audio: Vec<Item> = project.song.iter()
-            .map(|song| Item { name: file_name(song), start: 0.0, end: project.song_duration.unwrap_or(full), track: 0 })
+            .map(|song| Item { id: None, name: file_name(song), start: 0.0, end: project.song_duration.unwrap_or(full), track: 0 })
             .collect();
         audio.extend(project.audio_tracks.iter().enumerate().filter_map(|(i, track)| {
             let (start, end) = track.range(full)?;
-            Some(Item { name: track.name.clone(), start, end, track: i as u32 + 1 })
+            Some(Item { id: Some(Id::Audio(i)), name: track.name.clone(), start, end, track: i as u32 + 1 })
         }));
-        let images = project.images.iter().filter_map(|image| {
+        let images = project.images.iter().enumerate().filter_map(|(i, image)| {
             let (start, end) = project.image_range(image)?;
-            Some(Item { name: image.name.clone(), start, end, track: 0 })
+            Some(Item { id: Some(Id::Image(i)), name: image.name.clone(), start, end, track: 0 })
         }).collect();
         let name = if project.name.trim().is_empty() {
-            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into())
+            path.and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into())
         } else {
             project.name.clone()
         };
         Self {
             name,
-            path: path.display().to_string(),
+            path: path.map(|p| p.display().to_string()).unwrap_or_default(),
             duration,
             fps: project.fps,
             width: project.export_width,

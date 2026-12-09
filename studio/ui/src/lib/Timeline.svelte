@@ -1,18 +1,60 @@
 <script lang="ts">
-  import type { Item, ProjectView } from './api';
+  import { drag as dragTo, type Edit, type Handle, type Item, type ItemId, type ProjectView } from './api';
   import { shortTime } from './time';
 
-  let { project, playhead = $bindable(0) }: { project: ProjectView | null; playhead: number } = $props();
+  let {
+    project,
+    playhead = $bindable(0),
+    selected = $bindable(null),
+    tool = 'select',
+    snap = true,
+    snapBeats = false,
+    onedit,
+  }: {
+    project: ProjectView | null;
+    playhead: number;
+    selected: ItemId | null;
+    tool?: 'select' | 'blade';
+    snap?: boolean;
+    snapBeats?: boolean;
+    onedit: (edit: Edit) => void;
+  } = $props();
 
   const RULER = 24;
-  type Lane = { id: string; name: string; height: number; items: Item[]; fill: string; text: string };
+  type Placed = { item: Item; row: number };
+  type Lane = { id: string; name: string; top: number; height: number; rowHeight: number; placed: Placed[]; fill: string; text: string };
+
+  /// Rows: clips use their track; other items take the first free row.
+  function pack(items: Item[], byTrack: boolean): { placed: Placed[]; rows: number } {
+    if (byTrack) {
+      const rows = Math.min(8, Math.max(1, ...items.map((i) => i.track + 1)));
+      return { placed: items.map((item) => ({ item, row: Math.min(item.track, 7) })), rows };
+    }
+    const ends: number[] = [];
+    const placed = [...items].sort((a, b) => a.start - b.start).map((item) => {
+      let row = ends.findIndex((end) => end <= item.start + 1e-6);
+      if (row < 0) { row = ends.length; ends.push(item.end); } else ends[row] = item.end;
+      return { item, row };
+    });
+    return { placed, rows: Math.max(1, ends.length) };
+  }
+
   const lanes = $derived.by<Lane[]>(() => {
     if (!project) return [];
-    const list: Lane[] = [{ id: 'V1', name: 'Video', height: 50, items: project.clips, fill: '#2b5f8f', text: '#eaf2fa' }];
-    if (project.images.length) list.push({ id: 'I1', name: 'Images', height: 30, items: project.images, fill: '#5a4a86', text: '#efeaff' });
-    list.push({ id: 'T1', name: 'Lyrics', height: 34, items: project.lyrics, fill: '#6e263d', text: '#fbe9ef' });
-    list.push({ id: 'A1', name: 'Music', height: 56, items: project.audio, fill: '#2f7a53', text: '#e6f7ec' });
-    return list;
+    const spec: [string, string, Item[], boolean, number, string, string][] = [
+      ['V1', 'Video', project.clips, true, 44, '#2b5f8f', '#eaf2fa'],
+      ...(project.images.length ? [['I1', 'Images', project.images, false, 26, '#5a4a86', '#efeaff'] as [string, string, Item[], boolean, number, string, string]] : []),
+      ['T1', 'Lyrics', project.lyrics, false, 28, '#6e263d', '#fbe9ef'],
+      ['A1', 'Music', project.audio, false, 44, '#2f7a53', '#e6f7ec'],
+    ];
+    let top = RULER;
+    return spec.map(([id, name, items, byTrack, rowHeight, fill, text]) => {
+      const { placed, rows } = pack(items, byTrack);
+      const height = rows * rowHeight + 6;
+      const lane = { id, name, top, height, rowHeight, placed, fill, text };
+      top += height;
+      return lane;
+    });
   });
 
   let width = $state(0);
@@ -20,23 +62,29 @@
   let canvas: HTMLCanvasElement | undefined = $state();
   let zoom = $state(0); // pixels per second, 0 = fit
   let scroll = $state(0); // seconds at the left edge
+  let override = $state<{ id: ItemId; start: number; end: number; snapped: [number, string] | null } | null>(null);
+  let hoverCursor = $state('text');
 
   const duration = $derived(Math.max(project?.duration ?? 0, 1));
   const fitZoom = $derived(width > 0 ? (width - 16) / duration : 10);
   const pps = $derived(zoom > 0 ? zoom : fitZoom);
-  const maxScroll = $derived(Math.max(0, duration - (width - 16) / pps));
+  const maxScroll = $derived(Math.max(0, duration + 10 - (width - 16) / pps));
 
   const x = (t: number) => (t - scroll) * pps;
-  const timeAt = (px: number) => Math.min(duration, Math.max(0, px / pps + scroll));
+  const timeAt = (px: number) => Math.max(0, px / pps + scroll);
+  const same = (a: ItemId | null, b: ItemId | null) => !!a && !!b && a.kind === b.kind && a.index === b.index;
 
   function tickStep(): number {
     for (const step of [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]) if (step * pps >= 70) return step;
     return 600;
   }
 
-  function roundRect(g: CanvasRenderingContext2D, x0: number, y0: number, w: number, h: number, r: number) {
-    g.beginPath();
-    g.roundRect(x0, y0, Math.max(w, 1), h, Math.min(r, w / 2));
+  function box(lane: Lane, placed: Placed) {
+    const moving = override && same(override.id, placed.item.id) ? override : null;
+    const start = moving ? moving.start : placed.item.start;
+    const end = moving ? moving.end : placed.item.end;
+    const top = lane.top + 3 + placed.row * lane.rowHeight;
+    return { x0: x(start), x1: x(end), top, h: lane.rowHeight - 4 };
   }
 
   $effect(() => {
@@ -48,18 +96,15 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
     if (!project) return;
-    void scroll; void pps; void playhead;
+    void scroll; void pps; void playhead; void override; void selected;
 
-    // Lane backgrounds
-    let y = RULER;
     for (const lane of lanes) {
       g.fillStyle = '#1c1c1f';
-      g.fillRect(0, y, width, lane.height);
+      g.fillRect(0, lane.top, width, lane.height);
       g.fillStyle = '#111113';
-      g.fillRect(0, y + lane.height - 1, width, 1);
-      y += lane.height;
+      g.fillRect(0, lane.top + lane.height - 1, width, 1);
     }
-    const bottom = y;
+    const bottom = lanes.length ? lanes[lanes.length - 1].top + lanes[lanes.length - 1].height : RULER;
 
     // Beat grid: every fourth beat (a bar) is stronger.
     project.beats.forEach((beat, i) => {
@@ -69,31 +114,49 @@
       g.fillRect(Math.round(bx), RULER, 1, bottom - RULER);
     });
 
-    // Items
-    y = RULER;
     g.font = '11px "Segoe UI", sans-serif';
     g.textBaseline = 'top';
     for (const lane of lanes) {
-      for (const item of lane.items) {
-        const x0 = x(item.start);
-        const x1 = x(item.end);
+      for (const placed of lane.placed) {
+        const { x0, x1, top, h } = box(lane, placed);
         if (x1 < 0 || x0 > width) continue;
-        const top = y + 4;
-        const h = lane.height - 8;
-        roundRect(g, x0 + 1, top, x1 - x0 - 2, h, 4);
+        const w = Math.max(x1 - x0 - 2, 1);
+        g.beginPath();
+        g.roundRect(x0 + 1, top, w, h, Math.min(4, w / 2));
         g.fillStyle = lane.fill;
+        g.globalAlpha = placed.item.id ? 1 : 0.75;
         g.fill();
+        g.globalAlpha = 1;
+        if (same(selected, placed.item.id)) {
+          g.lineWidth = 2;
+          g.strokeStyle = '#f2d6e0';
+          g.stroke();
+        }
         if (x1 - x0 > 24) {
           g.save();
           g.beginPath();
-          g.rect(x0 + 1, top, x1 - x0 - 2, h);
+          g.rect(x0 + 1, top, w, h);
           g.clip();
           g.fillStyle = lane.text;
-          g.fillText(item.name, Math.max(x0, 0) + 7, top + 5);
+          g.fillText(placed.item.name, Math.max(x0, 0) + 7, top + 5);
           g.restore();
         }
       }
-      y += lane.height;
+    }
+
+    // Snap guide while dragging
+    if (override?.snapped) {
+      const sx = Math.round(x(override.snapped[0]));
+      g.fillStyle = '#f6d36b';
+      g.fillRect(sx, RULER, 1, bottom - RULER);
+      g.font = '10px "Segoe UI", sans-serif';
+      g.textBaseline = 'top';
+      const label = override.snapped[1];
+      const tw = g.measureText(label).width + 10;
+      g.fillStyle = 'rgba(20,20,22,.9)';
+      g.fillRect(Math.min(sx + 4, width - tw), RULER + 2, tw, 16);
+      g.fillStyle = '#f6d36b';
+      g.fillText(label, Math.min(sx + 4, width - tw) + 5, RULER + 5);
     }
 
     // Ruler
@@ -104,7 +167,7 @@
     const step = tickStep();
     g.font = '10px "Cascadia Mono", Consolas, monospace';
     g.textBaseline = 'middle';
-    for (let t = Math.floor(scroll / step) * step; t <= duration; t += step) {
+    for (let t = Math.floor(scroll / step) * step; t <= duration + 10; t += step) {
       const tx = x(t);
       if (tx > width) break;
       g.fillStyle = '#2f2f34';
@@ -128,41 +191,103 @@
     g.restore();
   });
 
-  let dragging = false;
-  function scrubTo(event: PointerEvent) {
-    const rect = canvas!.getBoundingClientRect();
-    playhead = timeAt(event.clientX - rect.left);
+  function hit(px: number, py: number): { item: Item; handle: Handle } | null {
+    if (py < RULER) return null;
+    for (const lane of lanes) {
+      if (py < lane.top || py >= lane.top + lane.height) continue;
+      for (const placed of lane.placed) {
+        const b = box(lane, placed);
+        if (py < b.top || py > b.top + b.h || px < b.x0 || px > b.x1) continue;
+        const grip = Math.min(9, (b.x1 - b.x0) / 3);
+        const handle: Handle = px <= b.x0 + grip ? 'left' : px >= b.x1 - grip ? 'right' : 'body';
+        return { item: placed.item, handle };
+      }
+    }
+    return null;
   }
+
+  type Gesture =
+    | { kind: 'scrub' }
+    | { kind: 'drag'; id: ItemId; handle: Handle; originX: number; moved: boolean; seq: number };
+  let gesture: Gesture | null = null;
+  let seq = 0;
+
+  function local(event: PointerEvent | WheelEvent) {
+    const rect = canvas!.getBoundingClientRect();
+    return { px: event.clientX - rect.left, py: event.clientY - rect.top };
+  }
+
   function down(event: PointerEvent) {
     if (event.button !== 0 || !project) return;
-    dragging = true;
+    const { px, py } = local(event);
     canvas!.setPointerCapture(event.pointerId);
-    scrubTo(event);
+    const found = hit(px, py);
+    if (found && tool === 'blade' && found.item.id && (found.item.id.kind === 'clip')) {
+      onedit({ op: 'split', at: timeAt(px), snap_beats: false });
+      return;
+    }
+    if (found?.item.id) {
+      selected = found.item.id;
+      gesture = { kind: 'drag', id: found.item.id, handle: found.handle, originX: px, moved: false, seq: 0 };
+      return;
+    }
+    if (found) return;
+    selected = null;
+    gesture = { kind: 'scrub' };
+    playhead = Math.min(duration, timeAt(px));
   }
-  function move(event: PointerEvent) {
-    if (dragging) scrubTo(event);
+
+  async function move(event: PointerEvent) {
+    if (!project) return;
+    const { px, py } = local(event);
+    if (!gesture) {
+      const found = hit(px, py);
+      hoverCursor = tool === 'blade' && found ? 'crosshair' : !found?.item.id ? 'text' : found.handle === 'body' ? 'grab' : 'ew-resize';
+      return;
+    }
+    if (gesture.kind === 'scrub') { playhead = Math.min(duration, timeAt(px)); return; }
+    if (!gesture.moved && Math.abs(px - gesture.originX) < 3) return;
+    gesture.moved = true;
+    const mine = (gesture.seq = ++seq);
+    const g = gesture;
+    try {
+      const result = await dragTo({ item: g.id, handle: g.handle, delta: (px - g.originX) / pps, scale: pps,
+        snap, snap_beats: snapBeats, playhead, bypass: event.altKey });
+      if (gesture === g && g.seq === mine) override = { id: g.id, start: result.start, end: result.end, snapped: result.snapped };
+    } catch { /* the item went away; the release ignores it */ }
   }
-  function up() { dragging = false; }
+
+  function up() {
+    const g = gesture;
+    gesture = null;
+    if (g?.kind === 'drag' && g.moved && override && same(override.id, g.id)) {
+      onedit({ op: 'times', item: g.id, start: override.start, end: override.end });
+    }
+    override = null;
+  }
 
   function wheel(event: WheelEvent) {
     if (!project) return;
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
-      const rect = canvas!.getBoundingClientRect();
-      const at = timeAt(event.clientX - rect.left);
+      const { px } = local(event);
+      const at = timeAt(px);
       const next = Math.min(400, Math.max(fitZoom, pps * Math.exp(-event.deltaY * 0.0015)));
       zoom = next <= fitZoom * 1.001 ? 0 : next;
-      scroll = Math.min(Math.max(0, at - (event.clientX - rect.left) / next), Math.max(0, duration - (width - 16) / next));
+      scroll = Math.min(Math.max(0, at - px / next), Math.max(0, duration + 10 - (width - 16) / next));
     } else {
       const delta = (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) / pps;
       scroll = Math.min(maxScroll, Math.max(0, scroll + delta));
     }
   }
 
-  export function stepFrames(frames: number) {
-    if (!project) return;
-    playhead = Math.min(duration, Math.max(0, playhead + frames / (project.fps || 30)));
-  }
+  // Keep the playhead in view when it moves off screen (arrow keys, edits).
+  $effect(() => {
+    if (!project || width === 0 || gesture) return;
+    const visible = (width - 16) / pps;
+    if (playhead < scroll) scroll = Math.max(0, playhead - visible * 0.1);
+    else if (playhead > scroll + visible) scroll = Math.min(maxScroll, playhead - visible * 0.9);
+  });
 </script>
 
 <div class="timeline">
@@ -175,7 +300,8 @@
   <div class="area" bind:clientWidth={width} bind:clientHeight={height}>
     <canvas
       bind:this={canvas}
-      aria-label="Timeline. Drag to move the playhead, Ctrl and wheel to zoom."
+      style:cursor={hoverCursor}
+      aria-label="Timeline. Drag items to move or trim them, drag empty space to move the playhead, Ctrl and wheel to zoom."
       onpointerdown={down}
       onpointermove={move}
       onpointerup={up}
@@ -187,12 +313,12 @@
 </div>
 
 <style>
-  .timeline { flex: 1; min-height: 0; display: flex; }
+  .timeline { flex: 1; min-height: 0; display: flex; overflow: hidden; }
   .heads { width: 110px; flex: none; background: var(--panel-2); border-right: 1px solid var(--hair); }
   .head { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--hair); }
   .head b { font-size: 11px; }
   .head span { color: var(--muted); }
   .area { flex: 1; min-width: 0; position: relative; overflow: hidden; }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: text; touch-action: none; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--muted); pointer-events: none; }
 </style>

@@ -1,13 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { openProject, startupProject, type ProjectView } from './lib/api';
+  import { edit as applyEdit, openProject, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
   import Timeline from './lib/Timeline.svelte';
   import Celine from './lib/Celine.svelte';
   import { timecode } from './lib/time';
 
-  let project = $state<ProjectView | null>(null);
+  let current = $state<Update | null>(null);
+  const project = $derived<ProjectView | null>(current?.project ?? null);
   let playhead = $state(0);
+  let selected = $state<ItemId | null>(null);
+  let tool = $state<'select' | 'blade'>('select');
+  let snap = $state(true);
+  let snapBeats = $state(false);
   let notice = $state<string | null>(null);
   let showCeline = $state(true);
   let page = $state('Edit');
@@ -24,11 +29,35 @@
     try {
       const opened = await openProject(path);
       if (opened) {
-        project = opened;
+        current = opened;
         playhead = 0;
+        selected = null;
       }
     } catch (error) {
       say(String(error));
+    }
+  }
+
+  async function change(edit: Edit) {
+    if (!current) return;
+    try {
+      const next = await applyEdit(edit);
+      if (!next) return;
+      current = next;
+      playhead = Math.min(playhead, next.project.duration);
+      if (edit.op === 'delete' || edit.op === 'undo' || edit.op === 'redo') selected = null;
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
+  async function save(saveAs = false) {
+    if (!current) return;
+    try {
+      const next = await saveProject(saveAs);
+      if (next) { current = next; say('Project saved'); }
+    } catch (error) {
+      say(`Save failed: ${error}`);
     }
   }
 
@@ -45,7 +74,16 @@
   function key(event: KeyboardEvent) {
     if ((event.target as HTMLElement).tagName === 'INPUT') return;
     const frame = 1 / (project?.fps || 30);
-    if (event.ctrlKey && event.key.toLowerCase() === 'o') { event.preventDefault(); open(); }
+    const k = event.key.toLowerCase();
+    if (event.ctrlKey && k === 'o') { event.preventDefault(); open(); }
+    else if (event.ctrlKey && k === 's') { event.preventDefault(); save(event.shiftKey); }
+    else if (event.ctrlKey && (k === 'y' || (k === 'z' && event.shiftKey))) { event.preventDefault(); change({ op: 'redo' }); }
+    else if (event.ctrlKey && k === 'z') { event.preventDefault(); change({ op: 'undo' }); }
+    else if ((event.ctrlKey && k === 'b') || (!event.ctrlKey && k === 's')) { event.preventDefault(); change({ op: 'split', at: playhead, snap_beats: snapBeats }); }
+    else if ((k === 'delete' || k === 'backspace') && selected) { event.preventDefault(); change({ op: 'delete', item: selected }); }
+    else if (!event.ctrlKey && k === 'b') { tool = 'blade'; }
+    else if (!event.ctrlKey && k === 'a') { tool = 'select'; }
+    else if (!event.ctrlKey && k === 'n') { snap = !snap; }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); step(event.shiftKey ? -1 : -frame); }
     else if (event.key === 'ArrowRight') { event.preventDefault(); step(event.shiftKey ? 1 : frame); }
     else if (event.key === 'Home') { playhead = 0; }
@@ -54,7 +92,7 @@
 
   onMount(async () => {
     try {
-      project = await startupProject();
+      current = await startupProject();
     } catch (error) {
       say(String(error));
     }
@@ -69,6 +107,10 @@
   <header class="top">
     <button class="ib on">Media Pool</button>
     <button class="ib" onclick={() => open()}>Open…</button>
+    <button class="ib" onclick={() => save()} disabled={!project}>Save</button>
+    <button class="ib" aria-label="Undo" title="Undo (Ctrl+Z)" onclick={() => change({ op: 'undo' })} disabled={!current?.can_undo}>↶</button>
+    <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
+    <span class="status">{current?.status ?? ''}</span>
     <div class="title">{project?.name ?? 'Sl-Envy Studio'}</div>
     <span class="badge" title="This is the new editor in progress. The current editor stays the default.">Preview build</span>
     <button class="celine-toggle" class:on={showCeline} onclick={() => (showCeline = !showCeline)} aria-pressed={showCeline}>
@@ -113,12 +155,16 @@
 
   <section class="lower">
     <div class="tools">
-      {#each ['Select', 'Blade', 'Snap', 'Beats', 'Impacts', 'Ramp'] as tool}
-        <button class="ib" class:on={tool === 'Select'} disabled={tool !== 'Select'} title={tool === 'Select' ? '' : 'Editing tools arrive in phase 3'}>{tool}</button>
-      {/each}
+      <button class="ib" class:on={tool === 'select'} aria-pressed={tool === 'select'} title="Select, move and trim (A)" onclick={() => (tool = 'select')}>Select</button>
+      <button class="ib" class:on={tool === 'blade'} aria-pressed={tool === 'blade'} title="Click a video clip to cut it (B). S cuts at the playhead." onclick={() => (tool = 'blade')}>Blade</button>
+      <span class="sep"></span>
+      <button class="ib" class:on={snap} aria-pressed={snap} title="Snap to edges, the playhead and 30-second marks (N). Hold Alt to drag freely." onclick={() => (snap = !snap)}>Snap</button>
+      <button class="ib" class:on={snapBeats} aria-pressed={snapBeats} disabled={!project?.beats.length} title={project?.beats.length ? 'Snap to beats' : 'Detect beats in the current editor first'} onclick={() => (snapBeats = !snapBeats)}>Beats</button>
+      <span class="sep"></span>
+      <button class="ib" disabled={!selected} title="Delete the selected item (Delete)" onclick={() => selected && change({ op: 'delete', item: selected })}>Delete</button>
       <span class="beats">{project?.beats.length ? `${project.beats.length} beats` : ''}</span>
     </div>
-    <Timeline {project} bind:playhead />
+    <Timeline {project} bind:playhead bind:selected {tool} {snap} {snapBeats} onedit={change} />
     <nav class="pages" aria-label="Pages">
       {#each pages as name}
         <button class:on={page === name} onclick={() => pick(name)}>{name}</button>
@@ -133,6 +179,8 @@
   .app { height: 100%; display: flex; flex-direction: column; }
   .top { height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
   .title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { margin-left: 6px; color: var(--muted); font-size: 11px; }
+  .sep { width: 1px; height: 18px; margin: 0 4px; background: #2c2c31; }
   .badge { margin-right: 6px; padding: 2px 8px; border-radius: 10px; background: #26262b; color: var(--muted); font-size: 11px; }
   .celine-toggle { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--wine); background: transparent; color: #f2d6e0; font-weight: 600; display: flex; align-items: center; gap: 6px; }
   .celine-toggle.on { background: var(--wine-deep); }
