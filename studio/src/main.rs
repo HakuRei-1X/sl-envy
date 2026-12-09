@@ -9,13 +9,16 @@ mod view;
 use edit::{update, DragRequest, DragResult, Edit, Session, Update};
 use frames::Frames;
 use player::{Player, Started};
-use std::{path::PathBuf, sync::{Arc, Mutex}};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
+use sl_envy_engine::waveform::Wave;
 use tauri::{http, Manager, State};
 
 struct App {
     session: Mutex<Option<Session>>,
     frames: Arc<Frames>,
     player: Player,
+    /// Decoded waveforms by source file; None when a file has no sound.
+    waves: Mutex<HashMap<PathBuf, Option<Arc<Wave>>>>,
 }
 
 fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
@@ -62,6 +65,35 @@ fn request_frame(app: State<'_, App>, at: f64, width: u32, height: u32) {
 #[tauri::command]
 fn drag(app: State<'_, App>, request: DragRequest) -> Result<DragResult, String> {
     with_session(&app, |session| session.drag(&request))
+}
+
+/// The inspector's properties for one item, or None when it is gone.
+#[tauri::command]
+fn inspect(app: State<'_, App>, item: sl_envy_engine::items::Item) -> Result<Option<sl_envy_engine::inspect::Inspection>, String> {
+    with_session(&app, |session| Ok(sl_envy_engine::inspect::inspect(&session.project, item)))
+}
+
+/// The waveform of one of the project's sound sources, decoded once.
+#[tauri::command]
+async fn waveform(app: State<'_, App>, path: String) -> Result<Option<serde_json::Value>, String> {
+    let path = PathBuf::from(path);
+    let known = with_session(&app, |s| {
+        let p = &s.project;
+        Ok(p.clips.iter().map(|c| &c.path).chain(p.audio_tracks.iter().map(|t| &t.path)).chain(p.song.iter()).any(|x| *x == path))
+    })?;
+    if !known { return Err("That file is not part of this project.".into()); }
+    let cached = app.waves.lock().unwrap().get(&path).cloned();
+    let wave = match cached {
+        Some(wave) => wave,
+        None => {
+            let source = path.clone();
+            let wave = tauri::async_runtime::spawn_blocking(move || sl_envy_engine::waveform::decode(&source))
+                .await.map_err(|e| e.to_string())?.map(Arc::new);
+            app.waves.lock().unwrap().insert(path, wave.clone());
+            wave
+        }
+    };
+    Ok(wave.map(|w| serde_json::json!({ "peaks": w.peaks, "pps": w.pps })))
 }
 
 /// Applies an edit and returns the new project, or None when nothing changed.
@@ -115,6 +147,7 @@ fn main() {
                 session: Mutex::default(),
                 frames: Arc::new(Frames::start(handle.clone())),
                 player: Player::start(handle),
+                waves: Mutex::default(),
             });
             Ok(())
         })
@@ -131,7 +164,7 @@ fn main() {
                 None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, save, play, pause])
+        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { drag as dragTo, type Edit, type Handle, type Item, type ItemId, type ProjectView } from './api';
+  import { untrack } from 'svelte';
+  import { drag as dragTo, waveform, type Edit, type Handle, type Item, type ItemId, type ProjectView, type Wave } from './api';
   import { shortTime } from './time';
 
   let {
@@ -41,8 +42,10 @@
 
   const lanes = $derived.by<Lane[]>(() => {
     if (!project) return [];
-    const spec: [string, string, Item[], boolean, number, string, string][] = [
+    type Spec = [string, string, Item[], boolean, number, string, string];
+    const spec: Spec[] = [
       ['V1', 'Video', project.clips, true, 44, '#2b5f8f', '#eaf2fa'],
+      ...(project.effects.length ? [['FX', 'Impacts', project.effects, false, 22, '#8a5a1e', '#fff1dc'] as Spec] : []),
       ...(project.images.length ? [['I1', 'Images', project.images, false, 26, '#5a4a86', '#efeaff'] as [string, string, Item[], boolean, number, string, string]] : []),
       ['T1', 'Lyrics', project.lyrics, false, 28, '#6e263d', '#fbe9ef'],
       ['A1', 'Music', project.audio, false, 44, '#2f7a53', '#e6f7ec'],
@@ -56,6 +59,44 @@
       return lane;
     });
   });
+
+  // Waveform peaks by source path, fetched once per file.
+  let waves = $state<Record<string, Wave | null>>({});
+  $effect(() => {
+    if (!project) return;
+    const paths = new Set([...project.clips, ...project.audio].flatMap((i) => (i.wave ? [i.wave.path] : [])));
+    untrack(() => {
+      for (const path of paths) {
+        if (path in waves) continue;
+        waves[path] = null;
+        waveform(path).then((wave) => (waves[path] = wave)).catch(() => {});
+      }
+    });
+  });
+
+  /// Draws an item's waveform inside its box, like the current editor:
+  /// one bar per pixel column, the loudest peak in that column.
+  function paintWave(g: CanvasRenderingContext2D, item: Item, start: number, end: number, x0: number, x1: number, top: number, h: number, color: string) {
+    const ref = item.wave;
+    const wave = ref ? waves[ref.path] : null;
+    if (!ref || !wave || end <= start) return;
+    // A left trim moves the source window with the edge; a move keeps it.
+    const resized = Math.abs((end - start) - (item.end - item.start)) > 1e-6;
+    const from = resized ? Math.max(0, ref.from + (start - item.start) * ref.rate) : ref.from;
+    const mid = top + h / 2;
+    const span = h * 0.46;
+    g.fillStyle = color;
+    for (let px = Math.max(Math.floor(x0) + 1, 0); px < Math.min(Math.ceil(x1) - 1, width); px++) {
+      const t0 = from + (timeAt(px) - start) * ref.rate;
+      const t1 = from + (timeAt(px + 1) - start) * ref.rate;
+      const a = Math.max(0, Math.floor(t0 * wave.pps));
+      const b = Math.min(wave.peaks.length, Math.max(a + 1, Math.floor(t1 * wave.pps)));
+      let peak = 0;
+      for (let i = a; i < b; i++) if (wave.peaks[i] > peak) peak = wave.peaks[i];
+      const level = Math.max(0.5, Math.sqrt(peak / 100) * span);
+      g.fillRect(px, mid - level, 1, level * 2);
+    }
+  }
 
   let width = $state(0);
   let height = $state(0);
@@ -96,7 +137,7 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
     if (!project) return;
-    void scroll; void pps; void playhead; void override; void selected;
+    void scroll; void pps; void playhead; void override; void selected; void waves;
 
     for (const lane of lanes) {
       g.fillStyle = '#1c1c1f';
@@ -127,6 +168,19 @@
         g.globalAlpha = placed.item.id ? 1 : 0.75;
         g.fill();
         g.globalAlpha = 1;
+        if (placed.item.wave) {
+          const moving = override && same(override.id, placed.item.id) ? override : null;
+          const start = moving ? moving.start : placed.item.start;
+          const end = moving ? moving.end : placed.item.end;
+          const music = lane.id === 'A1';
+          const waveTop = music ? top + 2 : top + h * 0.45;
+          g.save();
+          g.beginPath();
+          g.rect(x0 + 1, top, w, h);
+          g.clip();
+          paintWave(g, placed.item, start, end, x0, x1, waveTop, music ? h - 4 : h * 0.55, music ? 'rgba(143,214,172,.42)' : 'rgba(234,242,250,.32)');
+          g.restore();
+        }
         if (same(selected, placed.item.id)) {
           g.lineWidth = 2;
           g.strokeStyle = '#f2d6e0';

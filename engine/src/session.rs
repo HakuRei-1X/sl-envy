@@ -21,6 +21,8 @@ pub enum Edit {
     Times { item: Item, start: f64, end: f64, #[serde(default)] track_delta: i32 },
     Split { at: f64, snap_beats: bool },
     Delete { item: Item },
+    /// One inspector change: see `inspect::set`.
+    Set { item: Item, key: String, value: serde_json::Value },
     Undo,
     Redo,
 }
@@ -93,6 +95,9 @@ impl Session {
                     self.beat_marks().nearest(at, beats::SNAP_SECONDS, 0.0, end)
                 } else { None };
                 if self.project.split_near_beat(at, beat).is_none() { return Ok(false); }
+            }
+            Edit::Set { item, key, value } => {
+                if !crate::inspect::set(p, &crate::inspect::SetProperty { item, key, value })? { return Ok(false); }
             }
             Edit::Delete { item } => {
                 if !item.exists(p) { return Err("That item is gone.".into()); }

@@ -5,20 +5,23 @@ import { listen } from '@tauri-apps/api/event';
 
 export type ItemKind = 'clip' | 'lyric' | 'audio' | 'image' | 'slow' | 'adjustment' | 'cinema';
 export interface ItemId { kind: ItemKind; index: number }
-export interface Item { id: ItemId | null; name: string; start: number; end: number; track: number }
+export interface WaveRef { path: string; from: number; rate: number }
+export interface Item { id: ItemId | null; name: string; start: number; end: number; track: number; wave?: WaveRef | null }
+export interface Wave { peaks: number[]; pps: number }
 export type Handle = 'left' | 'body' | 'right';
 export interface Update { project: ProjectView; can_undo: boolean; can_redo: boolean; status: string }
 export type Edit =
   | { op: 'times'; item: ItemId; start: number; end: number; track_delta?: number }
   | { op: 'split'; at: number; snap_beats: boolean }
   | { op: 'delete'; item: ItemId }
+  | { op: 'set'; item: ItemId; key: string; value: number | boolean | string }
   | { op: 'undo' } | { op: 'redo' };
 export interface DragRequest { item: ItemId; handle: Handle; delta: number; scale: number; snap: boolean; snap_beats: boolean; playhead: number; bypass: boolean }
 export interface DragResult { start: number; end: number; snapped: [number, string] | null }
 export interface MediaItem { name: string; kind: 'video' | 'audio' | 'image'; color: string | null }
 export interface ProjectView {
   name: string; path: string; duration: number; fps: number; width: number; height: number;
-  media: MediaItem[]; clips: Item[]; lyrics: Item[]; audio: Item[]; images: Item[]; beats: number[];
+  media: MediaItem[]; clips: Item[]; lyrics: Item[]; audio: Item[]; images: Item[]; effects: Item[]; beats: number[];
 }
 export interface FrameEvent { id: number; at: number; ms: number; error: string | null }
 
@@ -37,6 +40,34 @@ export async function startupProject(): Promise<Update | null> {
 export async function edit(change: Edit): Promise<Update | null> {
   if (!inTauri) return demo.edit(change);
   return invoke<Update | null>('edit', { edit: change });
+}
+
+export type Control =
+  | { type: 'number'; min: number; max: number; step: number; unit: string }
+  | { type: 'toggle' } | { type: 'text'; multiline: boolean } | { type: 'info' };
+export interface Property { key: string; label: string; section: string; control: Control; value: number | boolean | string }
+export interface Inspection { title: string; kind: string; properties: Property[] }
+
+export async function inspect(item: ItemId): Promise<Inspection | null> {
+  if (!inTauri) return demo.inspect(item);
+  return invoke<Inspection | null>('inspect', { item });
+}
+
+/** The peaks of one of the project's sound sources (null when it has none). */
+export async function waveform(path: string): Promise<Wave | null> {
+  if (!inTauri) return demoWave(path);
+  return invoke<Wave | null>('waveform', { path });
+}
+
+function demoWave(path: string): Wave {
+  let seed = [...path].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  const pps = 25;
+  const peaks = Array.from({ length: 50 * pps }, (_, i) => {
+    const beat = Math.exp(-((i / pps) % 0.469) * 9);
+    return Math.round(Math.min(100, 30 + 45 * beat + 25 * random()));
+  });
+  return { peaks, pps };
 }
 
 export async function drag(request: DragRequest): Promise<DragResult> {
@@ -118,7 +149,25 @@ const demo = {
   },
   list(kind: ItemKind): Item[] {
     const p = this.project!;
-    return kind === 'clip' ? p.clips : kind === 'lyric' ? p.lyrics : kind === 'audio' ? p.audio : p.images;
+    return kind === 'clip' ? p.clips : kind === 'lyric' ? p.lyrics : kind === 'audio' ? p.audio : kind === 'image' ? p.images : p.effects;
+  },
+  inspect(id: ItemId): Inspection | null {
+    const item = this.list(id.kind)?.[id.index];
+    if (!item) return null;
+    const time = (key: string, label: string, value: number): Property =>
+      ({ key, label, section: 'Timing', control: { type: 'number', min: 0, max: this.project!.duration, step: 0.01, unit: 's' }, value });
+    if (id.kind === 'lyric') return { title: `Line ${id.index + 1}`, kind: 'Lyric', properties: [
+      { key: 'text', label: 'Text', section: 'Line', control: { type: 'text', multiline: true }, value: item.name },
+      time('start', 'Start', item.start), time('end', 'End', item.end),
+      { key: 'reviewed', label: 'Reviewed', section: 'Timing', control: { type: 'toggle' }, value: false },
+    ] };
+    return { title: item.name, kind: id.kind === 'clip' ? 'Clip' : id.kind, properties: [
+      { key: 'name', label: 'Name', section: 'Clip', control: { type: 'text', multiline: false }, value: item.name },
+      { key: 'speed', label: 'Speed', section: 'Speed', control: { type: 'number', min: 0.25, max: 2, step: 0.05, unit: '×' }, value: 1 },
+      { key: 'muted', label: "Mute this clip's audio", section: 'Speed', control: { type: 'toggle' }, value: false },
+      { key: 'fade_in', label: 'Fade in', section: 'Fade', control: { type: 'number', min: 0, max: item.end - item.start, step: 0.05, unit: 's' }, value: 0 },
+      { key: 'file', label: 'File', section: 'Source', control: { type: 'info' }, value: item.name },
+    ] };
   },
   drag(r: DragRequest): DragResult {
     const item = this.list(r.item.kind)[r.item.index];
@@ -141,6 +190,11 @@ const demo = {
     this.future = [];
     if (change.op === 'times') Object.assign(this.list(change.item.kind)[change.item.index], { start: change.start, end: change.end });
     if (change.op === 'delete') this.list(change.item.kind).splice(change.item.index, 1);
+    if (change.op === 'set') {
+      const item = this.list(change.item.kind)[change.item.index];
+      if (change.key === 'text' || change.key === 'name') item.name = String(change.value);
+      else if (change.key === 'start' || change.key === 'end') item[change.key] = Number(change.value);
+    }
     if (change.op === 'split') {
       const i = p.clips.findIndex((c) => change.at > c.start + 0.05 && change.at < c.end - 0.05);
       if (i < 0) { this.past.pop(); return null; }
@@ -148,6 +202,7 @@ const demo = {
       p.clips[i].end = change.at;
     }
     for (const kind of ['clip', 'lyric', 'audio', 'image'] as ItemKind[]) this.list(kind).forEach((it, index) => { if (it.id) it.id = { kind, index }; });
+    p.effects.forEach((it) => { if (it.id) it.id = { kind: it.id.kind, index: p.effects.filter((e) => e.id?.kind === it.id!.kind).indexOf(it) }; });
     return this.update();
   },
 };
@@ -159,7 +214,7 @@ function demoProject(): ProjectView {
     media: ['tour.mp4', 'afterglow.mp4', 'nightfall.wav', 'b-roll 01.mp4', 'b-roll 02.mp4', 'crowd.mp4', 'stage.mp4', 'drone.mp4', 'logo.png']
       .map((name) => ({ name, kind: name.endsWith('.wav') ? 'audio' : name.endsWith('.png') ? 'image' : 'video', color: null })),
     clips: [
-      { id: { kind: 'clip', index: 0 }, name: 'tour.mp4', start: 0, end: 13, track: 0 },
+      { id: { kind: 'clip', index: 0 }, name: 'tour.mp4', start: 0, end: 13, track: 0, wave: { path: 'tour.mp4', from: 2, rate: 1 } },
       { id: { kind: 'clip', index: 1 }, name: 'afterglow.mp4', start: 13, end: 33, track: 0 },
       { id: { kind: 'clip', index: 2 }, name: 'b-roll 01.mp4', start: 33, end: 45, track: 0 },
     ],
@@ -168,7 +223,13 @@ function demoProject(): ProjectView {
       { id: { kind: 'lyric', index: 1 }, name: 'INTO THE AFTERGLOW', start: 15, end: 24, track: 0 },
       { id: { kind: 'lyric', index: 2 }, name: 'WE WERE NEVER ALONE', start: 27, end: 35, track: 0 },
     ],
-    audio: [{ id: null, name: 'nightfall.wav', start: 0, end: 45, track: 0 }],
-    images: [], beats,
+    audio: [{ id: null, name: 'nightfall.wav', start: 0, end: 45, track: 0, wave: { path: 'nightfall.wav', from: 0, rate: 1 } }],
+    images: [],
+    effects: [
+      { id: { kind: 'adjustment', index: 0 }, name: 'Impact hit', start: 13, end: 13.45, track: 0 },
+      { id: { kind: 'adjustment', index: 1 }, name: 'Flash', start: 33, end: 33.3, track: 0 },
+      { id: { kind: 'slow', index: 0 }, name: 'Slow 50%', start: 20, end: 23, track: 0 },
+    ],
+    beats,
   };
 }

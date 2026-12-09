@@ -4,6 +4,8 @@
   import Viewer from './lib/Viewer.svelte';
   import Timeline from './lib/Timeline.svelte';
   import Celine from './lib/Celine.svelte';
+  import Inspector from './lib/Inspector.svelte';
+  import Palette, { type Action } from './lib/Palette.svelte';
   import { timecode } from './lib/time';
 
   let current = $state<Update | null>(null);
@@ -36,7 +38,10 @@
 
   const toggle = () => (playing ? stop() : play());
   let notice = $state<string | null>(null);
-  let showCeline = $state(true);
+  // The right-hand panel: the inspector or Céline, like tabs.
+  let side = $state<'inspector' | 'celine' | null>('celine');
+  const showSide = (panel: 'inspector' | 'celine') => (side = side === panel ? null : panel);
+  let searching = $state(false);
   let page = $state('Edit');
   const pages = ['Media', 'Edit', 'Lyrics', 'Look', 'Deliver'];
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -96,9 +101,13 @@
   }
 
   function key(event: KeyboardEvent) {
-    if ((event.target as HTMLElement).tagName === 'INPUT') return;
+    const tag = (event.target as HTMLElement).tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || searching) return;
     const frame = 1 / (project?.fps || 30);
     const k = event.key.toLowerCase();
+    if (event.ctrlKey && k === 'k') { event.preventDefault(); searching = true; return; }
+    if (!event.ctrlKey && k === 'j') { event.preventDefault(); stop().then(() => step(-10 * frame)); return; }
+    if (k === ',' || k === '.') { event.preventDefault(); stop().then(() => step(k === ',' ? -frame : frame)); return; }
     if (k === ' ' || k === 'k' || (k === 'l' && !event.ctrlKey)) {
       event.preventDefault();
       if (k === ' ') toggle(); else if (k === 'k') stop(); else play();
@@ -113,6 +122,7 @@
     else if (!event.ctrlKey && k === 'b') { tool = 'blade'; }
     else if (!event.ctrlKey && k === 'a') { tool = 'select'; }
     else if (!event.ctrlKey && k === 'n') { snap = !snap; }
+    else if (!event.ctrlKey && k === 'i') { showSide('inspector'); }
     else if (event.key === 'ArrowLeft') { event.preventDefault(); step(event.shiftKey ? -1 : -frame); }
     else if (event.key === 'ArrowRight') { event.preventDefault(); step(event.shiftKey ? 1 : frame); }
     else if (event.key === 'Home') { playhead = 0; }
@@ -134,6 +144,26 @@
     }
   });
 
+  const actions = $derived<Action[]>([
+    { name: 'Open project', detail: 'Load a saved project', keys: 'Ctrl+O', run: () => open() },
+    { name: 'Save project', detail: 'Save the current edit', keys: 'Ctrl+S', enabled: !!project, run: () => save() },
+    { name: 'Save as', detail: 'Save to a new file', keys: 'Ctrl+Shift+S', enabled: !!project, run: () => save(true) },
+    { name: 'Undo edit', detail: 'Restore the previous state', keys: 'Ctrl+Z', enabled: !!current?.can_undo, run: () => change({ op: 'undo' }) },
+    { name: 'Redo edit', detail: 'Reapply the last change', keys: 'Ctrl+Y', enabled: !!current?.can_redo, run: () => change({ op: 'redo' }) },
+    { name: 'Split at playhead', detail: 'Cut the clip under the playhead', keys: 'S', enabled: !!project?.clips.length, run: () => change({ op: 'split', at: playhead, snap_beats: snapBeats }) },
+    { name: 'Delete selected', detail: 'Remove the selected item', keys: 'Del', enabled: !!selected, run: () => selected && change({ op: 'delete', item: selected }) },
+    { name: playing ? 'Pause' : 'Play', detail: 'Playback with sound', keys: 'Space', enabled: !!project, run: toggle },
+    { name: 'Go to start', detail: 'Move the playhead to 0', keys: 'Home', enabled: !!project, run: () => (playhead = 0) },
+    { name: 'Go to end', detail: 'Move the playhead to the end', keys: 'End', enabled: !!project, run: () => project && (playhead = project.duration) },
+    { name: 'Select tool', detail: 'Move and trim items', keys: 'A', run: () => (tool = 'select') },
+    { name: 'Blade tool', detail: 'Click a clip to cut it', keys: 'B', run: () => (tool = 'blade') },
+    { name: snap ? 'Turn snapping off' : 'Turn snapping on', detail: 'Snap to edges and the playhead', keys: 'N', run: () => (snap = !snap) },
+    { name: snapBeats ? 'Stop snapping to beats' : 'Snap to beats', detail: 'Use the detected beats', enabled: !!project?.beats.length, run: () => (snapBeats = !snapBeats) },
+    { name: 'Inspector', detail: 'Settings for the selected item', keys: 'I', run: () => (side = 'inspector') },
+    { name: 'Céline', detail: 'Ask the editing assistant', run: () => (side = 'celine') },
+    ...pages.filter((name) => name !== page).map((name) => ({ name: `${name} page`, detail: 'Switch page', run: () => pick(name) })),
+  ]);
+
   const kinds = { video: '#2a3340', audio: '#263a36', image: '#3a2640' } as const;
 </script>
 
@@ -149,7 +179,9 @@
     <span class="status">{current?.status ?? ''}</span>
     <div class="title">{project?.name ?? 'Sl-Envy Studio'}</div>
     <span class="badge" title="This is the new editor in progress. The current editor stays the default.">Preview build</span>
-    <button class="celine-toggle" class:on={showCeline} onclick={() => (showCeline = !showCeline)} aria-pressed={showCeline}>
+    <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
+    <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
+    <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
       <span aria-hidden="true"></span>Céline
     </button>
   </header>
@@ -181,12 +213,12 @@
       <Viewer {project} {playhead} {playing} bind:size={viewerSize} />
       <div class="transport">
         <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
-        <button class="play" aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space, K, L)" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
+        <button class="play" aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space). J back, K stop, L play" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
         <button class="ib" aria-label="Forward one second" onclick={() => step(1)} disabled={!project}>⏭</button>
       </div>
     </section>
 
-    {#if showCeline}<Celine />{/if}
+    {#if side === 'celine'}<Celine />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
   </div>
 
   <section class="lower">
@@ -208,6 +240,7 @@
     </nav>
   </section>
 
+  {#if searching}<Palette {actions} onclose={() => (searching = false)} />{/if}
   {#if notice}<div class="notice" role="status">{notice}</div>{/if}
 </div>
 

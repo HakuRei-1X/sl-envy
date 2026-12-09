@@ -1,6 +1,6 @@
 [package]
 name = "sl-envy-studio"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 description = "Sl-Envy Studio: the Tauri front end on the Sl-Envy engine (preview, not the default yet)"
 
@@ -13,7 +13,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 sl-envy-engine = { path = "../engine", features = ["audio"] }
-tauri = { version = "2", features = [] }
+# custom-protocol embeds ui/dist in the exe. Without it a plain cargo build
+# loads devUrl (localhost:5173) and shows whatever is running there.
+tauri = { version = "2", features = ["custom-protocol"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rfd = "0.15"

@@ -16,6 +16,8 @@ pub struct ProjectView {
     pub lyrics: Vec<Item>,
     pub audio: Vec<Item>,
     pub images: Vec<Item>,
+    /// Impacts, adjustment layers and slow-motion ranges.
+    pub effects: Vec<Item>,
     pub beats: Vec<f64>,
 }
 
@@ -35,6 +37,21 @@ pub struct Item {
     pub start: f64,
     pub end: f64,
     pub track: u32,
+    /// Where its sound comes from, for drawing the waveform.
+    pub wave: Option<WaveRef>,
+}
+
+/// The source seconds an item plays: `from` at its start, moving `rate`
+/// source seconds per timeline second.
+#[derive(Serialize)]
+pub struct WaveRef {
+    pub path: String,
+    pub from: f64,
+    pub rate: f64,
+}
+
+fn wave(path: &Path, from: f64, rate: f64) -> Option<WaveRef> {
+    Some(WaveRef { path: path.display().to_string(), from, rate })
 }
 
 fn file_name(path: &Path) -> String {
@@ -70,22 +87,34 @@ impl ProjectView {
             add(&image.path, &image.name, "image", None);
         }
         let clips = project.clips.iter().zip(project.clip_starts())
-            .enumerate().map(|(i, (clip, start))| Item { id: Some(Id::Clip(i)), name: clip.name.clone(), start, end: start + clip.duration(), track: clip.track })
+            .enumerate().map(|(i, (clip, start))| Item { id: Some(Id::Clip(i)), name: clip.name.clone(), start, end: start + clip.duration(), track: clip.track,
+                wave: if clip.has_audio && !clip.muted { wave(&clip.path, clip.source_start, clip.effective_speed()) } else { None } })
             .collect();
         let lyrics = project.lyrics.iter().enumerate()
-            .map(|(i, line)| Item { id: Some(Id::Lyric(i)), name: line.text.clone(), start: line.start, end: line.end, track: 0 })
+            .map(|(i, line)| Item { id: Some(Id::Lyric(i)), name: line.text.clone(), start: line.start, end: line.end, track: 0, wave: None })
             .collect();
         let mut audio: Vec<Item> = project.song.iter()
-            .map(|song| Item { id: None, name: file_name(song), start: 0.0, end: project.song_duration.unwrap_or(full), track: 0 })
+            .map(|song| Item { id: None, name: file_name(song), start: 0.0, end: project.song_duration.unwrap_or(full), track: 0, wave: wave(song, 0.0, 1.0) })
             .collect();
         audio.extend(project.audio_tracks.iter().enumerate().filter_map(|(i, track)| {
             let (start, end) = track.range(full)?;
-            Some(Item { id: Some(Id::Audio(i)), name: track.name.clone(), start, end, track: i as u32 + 1 })
+            Some(Item { id: Some(Id::Audio(i)), name: track.name.clone(), start, end, track: i as u32 + 1,
+                wave: wave(&track.path, track.source_start, track.effective_speed()) })
         }));
         let images = project.images.iter().enumerate().filter_map(|(i, image)| {
             let (start, end) = project.image_range(image)?;
-            Some(Item { id: Some(Id::Image(i)), name: image.name.clone(), start, end, track: 0 })
+            Some(Item { id: Some(Id::Image(i)), name: image.name.clone(), start, end, track: 0, wave: None })
         }).collect();
+        let impact_name = |a: &sl_envy_engine::effects::Adjustment| {
+            sl_envy_engine::effects::IMPACTS.iter()
+                .find(|i| (i.1, i.2, i.3) == (a.shake, a.flash, a.punch))
+                .map_or(if a.is_impact() { "Impact" } else { "Adjustment" }, |i| i.0).to_owned()
+        };
+        let mut effects: Vec<Item> = project.adjustments.iter().enumerate()
+            .map(|(i, a)| Item { id: Some(Id::Adjustment(i)), name: impact_name(a), start: a.start, end: a.end, track: 0, wave: None })
+            .collect();
+        effects.extend(project.slows.iter().enumerate().map(|(i, s)| Item {
+            id: Some(Id::Slow(i)), name: format!("Slow {:.0}%", s.speed * 100.0), start: s.start, end: s.end, track: 0, wave: None }));
         let name = if project.name.trim().is_empty() {
             path.and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into())
         } else {
@@ -103,6 +132,7 @@ impl ProjectView {
             lyrics,
             audio,
             images,
+            effects,
             beats: beats::timeline_beats(project),
         }
     }
