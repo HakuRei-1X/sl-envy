@@ -109,6 +109,14 @@ impl VideoEffects {
         let mut changed = false;
         let id = ui.make_persistent_id("effect_category");
         let mut group = ui.data(|d| d.get_temp::<&'static str>(id)).unwrap_or("Grade");
+        for (name, labels) in [("Grade", &["Blur","Saturation","Vibrance","Brightness","Contrast","Temperature","Tint","Hue","Gamma","Grayscale","Sepia","Invert"][..]),
+            ("Film", &["Vignette","Grain","Sharpen","RGB split"][..]), ("Frame", &["Zoom","Rotation"][..]),
+            ("Stylize", &["Posterize","Pixelate","Flicker","Shake","Shake speed"][..])] {
+            if labels.iter().any(|label| crate::workspace_ui::spotlit(ui.ctx(), label)) && group != name {
+                group = name;
+                ui.data_mut(|d| d.insert_temp(id, group));
+            }
+        }
         let width = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
         egui::Grid::new("effect_categories").num_columns(2).show(ui, |ui| {
             for (index, label) in ["Grade", "Film", "Frame", "Stylize"].into_iter().enumerate() {
@@ -139,7 +147,7 @@ impl VideoEffects {
             changed |= labeled_slider(ui, "Sharpen", crate::workspace_ui::compact_slider(&mut self.sharpen, 0.0..=100.0, |s| s));
             changed |= labeled_slider(ui, "RGB split", crate::workspace_ui::compact_slider(&mut self.rgb_split, 0.0..=20.0, |s| s));
         } else if group == "Frame" {
-            changed |= labeled_slider(ui, "Zoom", crate::workspace_ui::compact_slider(&mut self.zoom, 100.0..=300.0, |s| s));
+            changed |= labeled_slider(ui, "Zoom", crate::workspace_ui::compact_slider(&mut self.zoom, 100.0..=400.0, |s| s));
             changed |= labeled_slider(ui, "Rotation", crate::workspace_ui::compact_slider(&mut self.rotation, -45.0..=45.0, |s| s));
             changed |= ui.checkbox(&mut self.fill_corners, "Fill corners").changed();
             changed |= ui.checkbox(&mut self.flip_horizontally, "Flip horizontally").changed();
@@ -201,7 +209,7 @@ impl VideoEffects {
         if self.flip_vertically { filters.push("vflip".into()); }
         let even = |v: f64| (v / 2.0).round_ties_even() as u32 * 2;
         let (w, h) = (width as f64, height as f64);
-        let mut zoom = (self.zoom/100.0).clamp(1.0,3.0);
+        let mut zoom = (self.zoom/100.0).clamp(1.0,4.0);
         if self.rotation.abs() > 0.01 {
             let angle = self.rotation.clamp(-45.0,45.0).to_radians();
             filters.push(format!("rotate=a={angle:.5}:ow=iw:oh=ih:c=black:bilinear=1"));
@@ -282,7 +290,7 @@ impl Adjustment {
 
 pub fn adjustment_controls(ui: &mut egui::Ui, project: &mut crate::model::Project, playhead: f64) -> bool {
     let mut changed = false;
-    ui.collapsing("Adjustment layers", |ui| {
+    crate::workspace_ui::fold(ui, "Adjustment layers", false, |ui| {
         changed |= ui.checkbox(&mut project.show_adjustments, "Show adjustment layers").changed();
         if crate::workspace_ui::button(ui, "Add adjustment at playhead").clicked() {
             let start = playhead.min((project.duration()-0.5).max(0.0));

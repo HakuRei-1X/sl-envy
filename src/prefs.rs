@@ -114,6 +114,15 @@ pub struct PrefsWindow {
 }
 
 impl PrefsWindow {
+    /// Opens the window on the section with this name (as listed in the window).
+    pub fn open_at(&mut self, section: &str) {
+        self.open = true;
+        self.section = match section {
+            "Playback" => Section::Playback, "Timeline" => Section::Timeline, "Lyrics" => Section::Lyrics,
+            "AI assistant" => Section::Ai, "Saving & export" => Section::Export, _ => Section::Interface,
+        };
+    }
+
     /// Shows the window. Returns true when a preference changed this frame.
     pub fn show(&mut self, ctx: &egui::Context, prefs: &mut Prefs) -> bool {
         if !self.open { return false; }
@@ -159,7 +168,10 @@ impl PrefsWindow {
     }
 
     fn section_ui(&mut self, ui: &mut egui::Ui, p: &mut Prefs) {
-        let row = |ui: &mut egui::Ui, label: &str| { ui.label(RichText::new(label).color(crate::TEXT_DIM)); };
+        let row = |ui: &mut egui::Ui, label: &str| {
+            let rect = ui.label(RichText::new(label).color(crate::TEXT_DIM)).rect;
+            crate::workspace_ui::spotlight(ui, label, rect.expand2(egui::vec2(0.0, 2.0)));
+        };
         match self.section {
             Section::Interface => {
                 row(ui, "Interface scale");

@@ -102,8 +102,7 @@ fn text_fields(ui: &mut egui::Ui, style: &mut model::Style, shared: bool) -> boo
         }
     }
 
-    changed |= ui
-        .collapsing("Position & fade", |ui| {
+    changed |= crate::workspace_ui::fold(ui, "Position & fade", false, |ui| {
             let position_changed = workspace_ui::caption_position(ui, style);
             let fade_changed = ui
                 .add(crate::workspace_ui::compact_slider(&mut style.fade_ms, 0..=2000, |s| s.text("Fade (ms)")))
@@ -113,15 +112,13 @@ fn text_fields(ui: &mut egui::Ui, style: &mut model::Style, shared: bool) -> boo
         .body_returned
         .unwrap_or(false);
     if !shared {
-        changed |= ui
-            .collapsing("Animation", |ui| animation_fields(ui, style))
+        changed |= crate::workspace_ui::fold(ui, "Animation", false, |ui| animation_fields(ui, style))
             .body_returned
             .unwrap_or(false);
     }
 
     if shared {
-        changed |= ui
-            .collapsing("Background", |ui| {
+        changed |= crate::workspace_ui::fold(ui, "Background", false, |ui| {
                 let mut changed = false;
                 if ui
                     .checkbox(&mut style.caption_card, "Card around the text")
@@ -306,7 +303,7 @@ impl NativeEditor {
         } else {
             changed |= text_fields(ui, &mut self.project.style, true);
         }
-        ui.collapsing("Presets", |ui| {
+        crate::workspace_ui::fold(ui, "Presets", false, |ui| {
             if workspace_ui::style_presets(ui, &mut self.project) {
                 self.editing_look = None;
                 changed = true;
@@ -318,7 +315,7 @@ impl NativeEditor {
     fn timed_lyric_style(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         ui.separator();
-        ui.collapsing("Timed lyrics", |ui| changed |= self.timed_lyric_fields(ui));
+        crate::workspace_ui::fold(ui, "Timed lyrics", false, |ui| changed |= self.timed_lyric_fields(ui));
         changed
     }
 
@@ -355,7 +352,7 @@ impl NativeEditor {
                 if let Some(color) = &line.color {
                     style.text_color = color.clone();
                 }
-                let custom = ui.collapsing("Customize this line", |ui| {
+                let custom = crate::workspace_ui::fold(ui, "Customize this line", false, |ui| {
                     let mut edited = style.clone();
                     let mut changed = workspace_ui::lyric_row_layout(ui, &mut edited);
                     changed |= text_fields(ui, &mut edited, false);

@@ -349,7 +349,56 @@ pub fn brand_lockup(ui: &mut egui::Ui, logo: egui::TextureId, compact: bool) -> 
 
 pub fn eyebrow(ui: &mut egui::Ui, text: &str) {
     ui.add_space(3.0);
-    ui.label(RichText::new(text).size(11.0).strong().color(TEXT_DIM));
+    let label = ui.label(RichText::new(text).size(11.0).strong().color(TEXT_DIM));
+    spotlight(ui, text, label.rect);
+}
+
+/// A collapsing fold that Céline can open and point at by its heading.
+pub fn fold<R>(ui: &mut egui::Ui, heading: &str, default_open: bool, body: impl FnOnce(&mut egui::Ui) -> R)
+    -> egui::CollapsingResponse<R> {
+    let id = ui.make_persistent_id(egui::Id::new(heading));
+    if spotlit(ui.ctx(), heading) {
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+        if !state.is_open() { state.set_open(true); state.store(ui.ctx()); }
+    }
+    let response = egui::CollapsingHeader::new(heading).default_open(default_open).show(ui, body);
+    spotlight(ui, heading, response.header_response.rect);
+    response
+}
+
+const SPOTLIGHT_SECONDS: f64 = 7.0;
+
+/// Céline points at a control: the next time a section, heading or labelled
+/// control with this name is drawn it opens, scrolls into view and pulses.
+pub fn set_spotlight(ctx: &egui::Context, label: &str) {
+    let now = ctx.input(|i| i.time);
+    ctx.data_mut(|d| {
+        d.insert_temp(egui::Id::new("celine_spotlight"), (label.to_lowercase(), now));
+        d.remove_temp::<bool>(egui::Id::new("celine_spotlight_scrolled"));
+    });
+    ctx.request_repaint();
+}
+
+/// True while `label` is the control Céline is pointing at.
+pub fn spotlit(ctx: &egui::Context, label: &str) -> bool {
+    let now = ctx.input(|i| i.time);
+    ctx.data(|d| d.get_temp::<(String, f64)>(egui::Id::new("celine_spotlight")))
+        .is_some_and(|(wanted, at)| now - at < SPOTLIGHT_SECONDS && wanted == label.to_lowercase())
+}
+
+/// Draws the pulsing outline around a spotlit control and scrolls to it once.
+pub fn spotlight(ui: &egui::Ui, label: &str, rect: egui::Rect) {
+    if !spotlit(ui.ctx(), label) { return; }
+    let scrolled = egui::Id::new("celine_spotlight_scrolled");
+    if ui.ctx().data(|d| d.get_temp::<bool>(scrolled)).is_none() {
+        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+        ui.ctx().data_mut(|d| d.insert_temp(scrolled, true));
+    }
+    let time = ui.input(|i| i.time) as f32;
+    let pulse = 0.55 + 0.45 * (time * 5.0).sin();
+    ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("celine_spotlight_paint")))
+        .rect_stroke(rect.expand(3.0), 4, (2.0, fade(accent_ink(), pulse)), egui::StrokeKind::Outside);
+    ui.ctx().request_repaint();
 }
 
 /// Inspector section, Resolve style: a full-width header band with a
@@ -359,6 +408,7 @@ pub fn section<R>(ui: &mut egui::Ui, title: &str, enabled: Option<&mut bool>, de
     body: impl FnOnce(&mut egui::Ui) -> R) -> (bool, Option<R>) {
     let id = ui.make_persistent_id(("inspector_section", title));
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    if spotlit(ui.ctx(), title) && !state.is_open() { state.set_open(true); }
     let full = ui.max_rect();
     let (band, header) = ui.allocate_exact_size(egui::vec2(full.width(), 30.0), egui::Sense::click());
     let band = egui::Rect::from_x_y_ranges(full.x_range(), band.y_range());
@@ -386,6 +436,7 @@ pub fn section<R>(ui: &mut egui::Ui, title: &str, enabled: Option<&mut bool>, de
         painter.circle_filled(knob, 5.5, Color32::WHITE);
     }
     if header.clicked() && !toggled { state.toggle(ui); }
+    spotlight(ui, title, band);
     header.on_hover_cursor(egui::CursorIcon::PointingHand);
     let inner = state.show_body_unindented(ui, |ui| {
         ui.add_space(6.0);
@@ -698,6 +749,14 @@ pub fn compact_slider<'a, T: egui::emath::Numeric>(
 }
 
 pub fn labeled_slider(ui: &mut egui::Ui, label: &str, slider: impl egui::Widget) -> bool {
+    let start = ui.cursor().min;
+    let changed = labeled_slider_row(ui, label, slider);
+    let rect = egui::Rect::from_min_max(start, egui::pos2(ui.max_rect().right(), ui.min_rect().bottom()));
+    spotlight(ui, label, rect);
+    changed
+}
+
+fn labeled_slider_row(ui: &mut egui::Ui, label: &str, slider: impl egui::Widget) -> bool {
     ui.push_id(label, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;

@@ -28,6 +28,7 @@ fn audio_key(project: &Project) -> String {
         key.push_str(&format!("{:?}:{:.6}:{:.6}:{:.6}:{:.4}:{}:{:.4}:{:.4}|",
             a.path,a.start,a.source_start,a.length,a.volume,a.muted,a.fade_in,a.fade_out));
     }
+    key.push_str(&serde_json::to_string(&project.ducking).unwrap_or_default());
     key
 }
 

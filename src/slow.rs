@@ -26,7 +26,7 @@ fn available_interval(project: &Project, at: f64) -> Option<(f64, f64)> {
 
 pub fn controls(ui: &mut egui::Ui, project: &mut Project, playhead: f64) -> bool {
     let mut changed = false;
-    ui.collapsing("Local slow motion", |ui| {
+    crate::workspace_ui::fold(ui, "Local slow motion", false, |ui| {
         let interval = available_interval(project, playhead);
         if ui.add_enabled(interval.is_some(),crate::workspace_ui::action("Add range at playhead")).clicked() {
             if let Some((start,end))=interval {

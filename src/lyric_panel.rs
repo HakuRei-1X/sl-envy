@@ -66,7 +66,7 @@ impl NativeEditor {
             .unwrap_or_else(||self.project.style.clone());
         let mut style = before.clone();
         let mut setup=None;
-        ui.collapsing("Shading & foreground", |ui| {
+        crate::workspace_ui::fold(ui, "Shading & foreground", false, |ui| {
             ui.small(if selected.is_some() { "Applies to selected lines" } else { "Project lyric style" });
             ui.horizontal_wrapped(|ui| {
                 if ui.selectable_label(style.fill == LyricFill::Solid,"Solid").clicked() { style.fill=LyricFill::Solid; }
@@ -153,8 +153,8 @@ impl NativeEditor {
         if locked {
             ui.label("Lyrics are locked. Unlock them in Tracks to edit.");
         }
-        egui::CollapsingHeader::new("Generate from audio").default_open(self.project.lyrics.is_empty())
-            .show(ui, |ui| self.lyric_generation_controls(ui, ctx));
+        let open = self.project.lyrics.is_empty();
+        crate::workspace_ui::fold(ui, "Generate from audio", open, |ui| self.lyric_generation_controls(ui, ctx));
         self.retain_visible_lyrics();
         if !locked && self.lyric_selection.len() > 0 {
             ui.horizontal_wrapped(|ui| {
@@ -394,7 +394,7 @@ impl NativeEditor {
             self.modified(ctx);
         }
         if !locked {
-            ui.collapsing("Correct lyric timing",|ui| {
+            crate::workspace_ui::fold(ui, "Correct lyric timing", false, |ui| {
                 let offset_id = ui.id().with("timing_offset");
                 let mut offset = ui.data(|data|data.get_temp::<f64>(offset_id)).unwrap_or(0.0);
                 ui.add(egui::DragValue::new(&mut offset).range(-30.0..=30.0)

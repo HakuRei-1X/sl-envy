@@ -48,6 +48,7 @@ mod clip_edit;
 mod timeline_edit;
 mod filmstrip;
 mod waveform;
+mod celine;
 
 use eframe::egui::{self, Color32, ColorImage, RichText, TextureHandle, TextureOptions};
 use workspace_ui::asset_icon;
@@ -78,7 +79,7 @@ const TEXT_DIM: Color32 = Color32::from_rgb(140, 145, 156);
 /// One short ease for hovers, presses and selection changes. Snappy, never bouncy.
 const INTERFACE_ANIMATION_SECONDS: f32 = 0.13;
 
-#[derive(PartialEq, Eq, Clone, Copy, Hash)]
+#[derive(PartialEq, Eq, Clone, Copy, Hash, Debug)]
 enum Inspector { Media, Edit, Audio, Lyrics, Style, Animate, VideoFx, Image, Export }
 
 const STEPS: [(Inspector, &str); 6] = [
@@ -133,6 +134,7 @@ struct SongProbe {
 }
 
 struct NativeEditor {
+    celine: celine::Celine,
     chat: assistant::Chat,
     project: Project,
     lyrics_tool: transcribe::LyricsTool,
@@ -325,6 +327,7 @@ impl NativeEditor {
         let (import_tx, import_rx) = mpsc::channel();
         let (legacy_tx, legacy_rx) = mpsc::channel();
         let mut editor = Self {
+            celine: Default::default(),
             chat: Default::default(),
             logo, preview_scale:1.0,frame_times:VecDeque::new(),history: storage::History::new(&Project::default()), recoveries:Default::default(), show_inspector: true, edit_media_bin: None,
             media_search: String::new(), media_filter: 0,
@@ -1077,16 +1080,20 @@ impl NativeEditor {
         }
     }
 
+    fn new_project(&mut self, ctx: &egui::Context) {
+        self.pause();
+        self.import_generation = self.import_generation.wrapping_add(1);
+        self.project = Project::default(); self.reset_history(); self.frame = None;
+        self.audio.refresh(&self.project, ctx);
+        self.input_project = None; self.selected_clip = None;
+        self.selected_audio = None;
+        self.lyric_selection.clear(); self.selected_image = None; self.playhead = 0.0;
+        self.open_inspector(Inspector::Media);
+    }
+
     fn project_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
                 if crate::workspace_ui::button(ui, "New project").clicked() {
-                    self.pause();
-                    self.import_generation = self.import_generation.wrapping_add(1);
-                    self.project = Project::default(); self.reset_history(); self.frame = None;
-                    self.audio.refresh(&self.project, ctx);
-                    self.input_project = None; self.selected_clip = None;
-                    self.selected_audio = None;
-                    self.lyric_selection.clear(); self.selected_image = None; self.playhead = 0.0;
-                    self.open_inspector(Inspector::Media);
+                    self.new_project(ctx);
                     ui.close();
                 }
                 // Keep project operations together instead of overflowing the
@@ -1141,20 +1148,12 @@ impl NativeEditor {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         window_controls(ctx, ui);
                         ui.add_space(6.0);
-                        if ui.add(workspace_ui::capsule("Envy AI", self.chat.open)).on_hover_text("Open the local assistant").clicked() {
-                            if self.chat.open {
-                                let id = egui::ViewportId::from_hash_of("envy_chat");
-                                ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
-                                ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
-                            }
-                            self.chat.open = true;
+                        let pending = self.celine.proposals.iter().filter(|p| p.state == celine::State::Proposed).count();
+                        let label = if pending > 0 { format!("{} · {pending}", celine::NAME) } else { celine::NAME.to_owned() };
+                        if ui.add(workspace_ui::capsule(&label, self.celine.open)).on_hover_text("Show or hide Céline's activity panel").clicked() {
+                            self.celine.open = !self.celine.open;
                         }
-                        let search = if ctx.content_rect().width() >= 1000.0 { "Search actions   Ctrl K" } else { "Ctrl K" };
-                        if ui.add(workspace_ui::capsule(search, false)).on_hover_text("Quick Command (Ctrl+K)").clicked() {
-                            self.action_query.clear();
-                            self.action_index = 0;
-                            self.show_actions = true;
-                        }
+                        self.celine_command_bar(ui, ctx);
                         ui.add_space(6.0);
                         ui.label(RichText::new(dirty).size(11.0).color(TEXT_DIM));
                     });
@@ -1682,7 +1681,30 @@ impl NativeEditor {
                     }
                     if crate::workspace_ui::button(ui, "+ Import sound / music").clicked() { self.import_audio_tracks(ctx); }
                     if workspace_ui::button(ui, "Add main song").clicked() { self.import_song(ctx); }
-                    ui.collapsing("Project audio mix", |ui| {
+                    {
+                        let caption_ranges: Vec<[f64; 2]> = self.project.lyrics.iter().map(|l| [l.start, l.end]).collect();
+                        let ducking = &mut self.project.ducking;
+                        let (mut on, was_on) = (ducking.enabled, ducking.enabled);
+                        let (flipped, edited) = workspace_ui::section(ui, "Music ducking", Some(&mut on), was_on, |ui| {
+                            let mut changed = false;
+                            let mut level = ducking.level * 100.0;
+                            if ui.add(crate::workspace_ui::compact_slider(&mut level, 0.0..=100.0, |s| s.text("Music under dialogue").suffix("%"))).changed() {
+                                ducking.level = level / 100.0;
+                                changed = true;
+                            }
+                            changed |= ui.add(crate::workspace_ui::compact_slider(&mut ducking.ramp, 0.05..=1.0, |s| s.text("Ramp (s)"))).changed();
+                            ui.label(RichText::new(format!("{} dialogue ranges", ducking.merged().len())).size(11.0).color(TEXT_DIM));
+                            if workspace_ui::button(ui, "Use caption timing").clicked() { ducking.ranges = caption_ranges.clone(); changed = true; }
+                            changed
+                        });
+                        if flipped {
+                            ducking.enabled = on;
+                            if on && ducking.ranges.is_empty() { ducking.ranges = caption_ranges; }
+                            changed = true;
+                        }
+                        changed |= edited.unwrap_or(false);
+                    }
+                    workspace_ui::section(ui, "Project audio mix", None, false, |ui| {
                         changed |= ui.checkbox(&mut self.project.end_at_audio, "Stop at last video/audio item").changed();
                         changed |= ui.checkbox(&mut self.project.mix_game_audio, "Mix gameplay audio with music").changed();
                         if self.selected_audio.is_some() && self.project.song.is_some() {
@@ -1705,10 +1727,10 @@ impl NativeEditor {
                     } else {
                     if self.key_view.take().is_some() { self.request_frame(ctx); }
                     changed |= self.project.video_effects.controls(ui);
-                    ui.collapsing("Timed adjustments", |ui| {
+                    workspace_ui::section(ui, "Timed adjustments", None, false, |ui| {
                         changed |= crate::effects::adjustment_controls(ui, &mut self.project, self.playhead);
                     });
-                    ui.collapsing("Motion blur", |ui| {
+                    workspace_ui::section(ui, "Motion blur", None, self.project.motion_blur, |ui| {
                         changed |= ui.checkbox(&mut self.project.motion_blur,
                             "Motion blur (shared renderer)").changed();
                         if self.project.motion_blur {
@@ -1728,9 +1750,8 @@ impl NativeEditor {
                     }
                 }
                 Inspector::Image => {
-                    egui::CollapsingHeader::new("Cinematic bars")
-                        .default_open(self.project.bars.height_pct > 0.0 || !self.project.cinematic_bars.is_empty())
-                        .show(ui, |ui| changed |= self.cinema_controls(ui));
+                    let bars_open = self.project.bars.height_pct > 0.0 || !self.project.cinematic_bars.is_empty();
+                    workspace_ui::section(ui, "Cinematic bars", None, bars_open, |ui| changed |= self.cinema_controls(ui));
                     if let Some(i) = self.selected_image {
                         if let Some(image) = self.project.images.get_mut(i) {
                             changed |= ui.add(egui::DragValue::new(&mut image.start)
@@ -1748,7 +1769,7 @@ impl NativeEditor {
                             changed |= ui.add(crate::workspace_ui::compact_slider(&mut image.blur, 0.0..=100.0, |s| s.text("Blur"))).changed();
                             changed |= ui.add(crate::workspace_ui::compact_slider(&mut image.opacity, 0.0..=100.0, |s| s
                                 .text("Opacity %"))).changed();
-                            egui::CollapsingHeader::new("Image keyframes").id_salt("overlay_keyframes").show(ui, |ui| {
+                            workspace_ui::section(ui, "Image keyframes", None, false, |ui| {
                                 let length=(image.end-image.start).max(0.1);
                                 ui.horizontal_wrapped(|ui| {
                                     if crate::workspace_ui::button(ui, "+ Key at playhead").clicked() {
@@ -1817,9 +1838,8 @@ impl NativeEditor {
                         if self.project.lock_lyrics { ui.label("Unlock Lyrics in Tracks to edit keyframes."); }
                         else { changed |= self.lyric_keyframes(ui, i, true); }
                     }
-                    egui::CollapsingHeader::new("Project lyric animation")
-                        .default_open(selected.is_none() || self.project.lock_lyrics)
-                        .show(ui, |ui| changed |= style_panel::animation_fields(ui, &mut self.project.style));
+                    let open = selected.is_none() || self.project.lock_lyrics;
+                    workspace_ui::section(ui, "Project lyric animation", None, open, |ui| changed |= style_panel::animation_fields(ui, &mut self.project.style));
                 }
                 Inspector::Export => {
                     workspace_ui::eyebrow(ui, "Output");
@@ -2588,6 +2608,7 @@ impl eframe::App for NativeEditor {
             self.request_frame(ctx);
         }
         self.lyrics_tool.poll(self.import_generation);
+        self.celine_tick(ctx);
         self.poll_gameplay(ctx);
         #[cfg(windows)]
         {
@@ -2741,6 +2762,7 @@ impl eframe::App for NativeEditor {
         if let Some(path)=self.library.show(ctx, self.wants_playback() || self.scrubbing || self.awaiting_still) {self.import_video_paths(ctx, vec![path]);}
         self.chat.work_regions = [None; 3];
         if !self.fullscreen_preview { self.top_bar(ctx); self.page_bar(ctx); }
+        if !self.fullscreen_preview { self.celine_panel(ctx); }
         if !self.focus_preview && !self.fullscreen_preview {
             if self.inspector.has_timeline() { self.timeline(ctx); }
             else { self.timeline_wave.pause(); }

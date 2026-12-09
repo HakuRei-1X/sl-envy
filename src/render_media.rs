@@ -563,3 +563,27 @@ fn last_media_end_and_multiple_cinema_ranges_match_preview_and_export() {
     }
 }
 
+
+#[test]
+#[ignore = "requires FFmpeg"]
+fn music_ducks_under_dialogue_ranges() {
+    let dir = TempDir::new("ducking");
+    let music = dir.0.join("tone.wav");
+    run(ffmpeg().args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=6"]).arg(&music));
+    let mut project = Project::default();
+    project.audio_tracks.push(crate::model::AudioTrack { path: music, name: "tone".into(), length: 6.0, volume: 1.0, ..Default::default() });
+    project.ducking = crate::model::Ducking { enabled: true, level: 0.25, ramp: 0.1, ranges: vec![[2.0, 4.0]] };
+    let job = render::prepare_audio(&project).unwrap();
+    let mut cmd = ffmpeg();
+    render::add_audio_inputs(&mut cmd, &project);
+    let pcm = run(cmd.arg(crate::media::graph_file_option()).arg(&job.script)
+        .args(["-map", "[aout]", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"]));
+    let samples: Vec<f32> = pcm.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let rms = |a: f64, b: f64| {
+        let part = &samples[(a * 48000.0) as usize..(b * 48000.0) as usize];
+        (part.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>() / part.len() as f64).sqrt()
+    };
+    let (open, dipped) = (rms(0.5, 1.5), rms(2.5, 3.5));
+    let ratio = dipped / open;
+    assert!((0.2..0.3).contains(&ratio), "music level under dialogue was {ratio:.3} of normal");
+}

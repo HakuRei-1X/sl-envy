@@ -561,6 +561,55 @@ pub struct Project {
     pub fps: f64,
     pub export_width: u32,
     pub export_height: u32,
+    /// Music ducking: music and sound tracks dip under dialogue ranges.
+    pub ducking: Ducking,
+}
+
+/// Lowers music and sound tracks during the given timeline ranges (usually
+/// dialogue). Stored as plain ranges so it stays editable after Céline adds it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ducking {
+    pub enabled: bool,
+    /// Music gain inside a range, 0..1 (0.25 is about -12 dB).
+    pub level: f32,
+    /// Ramp in and out, seconds.
+    pub ramp: f64,
+    pub ranges: Vec<[f64; 2]>,
+}
+
+impl Default for Ducking {
+    fn default() -> Self { Self { enabled: false, level: 0.25, ramp: 0.25, ranges: Vec::new() } }
+}
+
+impl Ducking {
+    /// Merged, sorted ranges: close neighbours become one dip.
+    pub fn merged(&self) -> Vec<[f64; 2]> {
+        let mut ranges: Vec<[f64; 2]> = self.ranges.iter().copied()
+            .filter(|[a, b]| a.is_finite() && b.is_finite() && b > a).collect();
+        ranges.sort_by(|x, y| x[0].total_cmp(&y[0]));
+        let gap = self.ramp.max(0.0) * 2.0 + 0.3;
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for r in ranges {
+            match out.last_mut() { Some(last) if r[0] - last[1] <= gap => last[1] = last[1].max(r[1]), _ => out.push(r) }
+        }
+        out
+    }
+
+    /// FFmpeg volume expression for a chain whose t = timeline - offset.
+    pub fn expression(&self, offset: f64) -> Option<String> {
+        if !self.enabled { return None; }
+        let ranges = self.merged();
+        if ranges.is_empty() { return None; }
+        let ramp = self.ramp.clamp(0.02, 2.0);
+        let depth = 1.0 - f64::from(self.level.clamp(0.0, 1.0));
+        let mut dip = String::from("0");
+        for [a, b] in ranges.into_iter().take(160) {
+            let (a, b) = (a - offset, b - offset);
+            dip = format!("max({dip},clip(min((t-{:.4})/{ramp:.4},({:.4}-t)/{ramp:.4}),0,1))", a - ramp, b + ramp);
+        }
+        Some(format!("volume='1-{depth:.4}*{dip}':eval=frame"))
+    }
 }
 
 impl Default for Project {
@@ -573,7 +622,7 @@ impl Default for Project {
             lyrics: vec![], style: Style::default(), text_looks: Vec::new(),
             motion_blur: false, motion_samples: 3, shutter_angle: None, smooth_shutter: false,
             slows: Vec::new(), slow_mode: "flow".into(), video_effects: Default::default(), adjustments: Vec::new(), show_adjustments: true,
-            bars: CinematicBars::default(), cinematic_bars: Vec::new(), images: vec![], fps: 60.0, export_width: 1920, export_height: 1080,
+            bars: CinematicBars::default(), cinematic_bars: Vec::new(), images: vec![], fps: 60.0, export_width: 1920, export_height: 1080, ducking: Ducking::default(),
         }
     }
 }

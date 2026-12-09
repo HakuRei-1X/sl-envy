@@ -669,7 +669,8 @@ fn audio_filter_lines(project: &Project) -> Result<Vec<String>, String> {
         let input = video_input_count(project);
         let vol = if project.song_volume.is_finite() { project.song_volume.clamp(0.0, 2.0) } else { 1.0 };
         graph.push(format!(
-            "[{input}:a]atrim=duration={duration:.6},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={vol:.4},apad=whole_dur={duration:.6},atrim=duration={duration:.6}[mainmusic]"
+            "[{input}:a]atrim=duration={duration:.6},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,volume={vol:.4}{duck},apad=whole_dur={duration:.6},atrim=duration={duration:.6}[mainmusic]",
+            duck = project.ducking.expression(0.0).map(|e| format!(",{e}")).unwrap_or_default()
         ));
         stems.push("mainmusic".into());
     }
@@ -686,6 +687,7 @@ fn audio_filter_lines(project: &Project) -> Result<Vec<String>, String> {
             "[{}:a]atrim=start={source_start:.6}:duration={source_length:.6},asetpts=PTS-STARTPTS{tempo},aresample=48000,aformat=channel_layouts=stereo,volume={volume:.4}",
             first_input+i
         );
+        if let Some(duck) = project.ducking.expression(start) { line.push_str(&format!(",{duck}")); }
         if track.fade_in > 0.01 {
             let fade = track.fade_in.min(length).max(0.0);
             line.push_str(&format!(",afade=t=in:st=0:d={fade:.5}"));

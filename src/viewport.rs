@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 pub struct TimelineView {
     zoom: f64,
     left: f64,
-    follow: bool,
+    pub(crate) follow: bool,
     pub snap: bool,
     hold_until: Instant,
 }

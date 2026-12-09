@@ -342,7 +342,21 @@ impl LyricsTool {
         Ok(())
     }
 
-    pub(super) fn is_generating(&self)->bool {self.pending.is_some()} 
+    pub(super) fn is_generating(&self)->bool {self.pending.is_some()}
+    pub(crate) fn status_text(&self) -> &str { &self.status }
+    /// Line-length transcript of the timeline for Céline, without changing the
+    /// user's caption-length setting.
+    pub(crate) fn start_transcript(&mut self, ctx: &egui::Context, project: &Project, generation: u64) -> Result<(), String> {
+        if self.pending.is_some() { return Err("A transcription is already running.".into()); }
+        let mode = std::mem::replace(&mut self.mode, Mode::Line);
+        self.start(ctx, AudioSource::Timeline(project.clone()), generation);
+        self.mode = mode;
+        if self.pending.is_some() { Ok(()) } else { Err(if self.status.is_empty() { "Transcription could not start.".into() } else { self.status.clone() }) }
+    }
+    pub(crate) fn take_ready(&mut self, generation: u64) -> Option<Vec<Lyric>> {
+        if self.ready.as_ref().is_some_and(|(id, _)| *id == generation) { self.ready.take().map(|(_, lines)| lines) } else { None }
+    }
+
     fn start(&mut self, ctx: &egui::Context, source: AudioSource, generation: u64) {
         if self.pending.is_some() { return; }
         if !self.model.is_file() {
