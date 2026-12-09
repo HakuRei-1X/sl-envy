@@ -204,7 +204,7 @@ impl NativeEditor {
                 hit.translate(to_screen(next) - to_screen(drag.anchor))
                     .intersect(canvas),
                 5.0,
-                (1.0, accent()),
+                (1.0, crate::accent_ink()),
                 egui::StrokeKind::Inside,
             );
         }

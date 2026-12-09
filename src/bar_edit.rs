@@ -289,7 +289,7 @@ pub fn interact(ui: &egui::Ui, id: egui::Id, bar: egui::Rect, visible: egui::Rec
     };
     if let Some(time) = snapped.map(|(time, _)| time).or_else(|| trim_edge.map(|(_, time)| time)) {
         let x = bar.left() + ((time - a) * scale) as f32;
-        ui.painter_at(visible).vline(x, visible.y_range(), (1.5, crate::accent()));
+        ui.painter_at(visible).vline(x, visible.y_range(), (1.5, crate::accent_ink()));
     }
     if trim_edge.is_some() || snapped.is_some() {
         egui::Tooltip::always_open(

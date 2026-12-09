@@ -1494,7 +1494,7 @@ impl NativeEditor {
                 ui.horizontal(|ui| {
                     ui.image((self.logo.id(), egui::vec2(32.0, 32.0)));
                     ui.heading("Envy");
-                    ui.label(egui::RichText::new("Local assistant").color(crate::accent()));
+                    ui.label(egui::RichText::new("Local assistant").color(crate::accent_ink()));
                 });
             });
         egui::TopBottomPanel::bottom("envy_composer")

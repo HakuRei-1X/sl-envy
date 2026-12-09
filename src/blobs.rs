@@ -5,7 +5,6 @@
 use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
 use std::time::Instant;
 
-pub const BLUE: Color32 = Color32::from_rgb(54, 124, 255);
 
 fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
@@ -23,6 +22,7 @@ pub fn goo_image(n: usize, reach: f32, twist: f32, core: f32, brightness: f32) -
         balls.push((a.cos() * d, a.sin() * d, 0.085 * (0.25 + 0.75 * reach)));
     }
     let aa = 7.0 / n as f32;
+    let tint = crate::accent();
     let mut pixels = Vec::with_capacity(n * n);
     for py in 0..n {
         let y = (py as f32 + 0.5) / n as f32 - 0.5;
@@ -32,7 +32,7 @@ pub fn goo_image(n: usize, reach: f32, twist: f32, core: f32, brightness: f32) -
             // Crisp, about one-pixel anti-aliased edge; no glow, so there is no gradient
             // halo and nothing to reveal the texture's square bounds.
             let alpha = (smoothstep(1.0 - aa, 1.0 + aa, field) * brightness.clamp(0.0, 1.0) * 255.0) as u8;
-            pixels.push(Color32::from_rgba_unmultiplied(BLUE.r(), BLUE.g(), BLUE.b(), alpha));
+            pixels.push(Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha));
         }
     }
     ColorImage { size: [n, n], source_size: egui::vec2(n as f32, n as f32), pixels }

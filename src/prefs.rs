@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const ACCENTS: [(&str, Color32); 6] = [
+    ("Wine", Color32::from_rgb(110, 38, 61)),
     ("Electric blue", Color32::from_rgb(54, 124, 255)),
     ("Jade", Color32::from_rgb(61, 220, 151)),
     ("Amber", Color32::from_rgb(245, 166, 35)),
     ("Coral", Color32::from_rgb(255, 112, 102)),
     ("Violet", Color32::from_rgb(168, 130, 255)),
-    ("Ice", Color32::from_rgb(200, 214, 230)),
 ];
 
 const START_PAGES: [&str; 6] = ["Media", "Edit", "Audio", "Lyrics", "Look", "Deliver"];

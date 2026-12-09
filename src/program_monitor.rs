@@ -174,7 +174,7 @@ impl NativeEditor {
             mute.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, muted, mute_label));
             if mute.clicked() { self.audio.set_muted(!muted); }
             ui.painter().add(workspace_ui::button_face(ui, &mute, muted, false));
-            let ink = if mute.hovered() || mute.has_focus() { super::accent() } else { TEXT };
+            let ink = if mute.hovered() || mute.has_focus() { super::accent_ink() } else { TEXT };
             let center = rect.center();
             let position = |(x, y)| center + egui::vec2(x, y);
             ui.painter().rect_filled(egui::Rect::from_min_max(position((-8., -3.)), position((-4., 3.))), 0.0, ink);

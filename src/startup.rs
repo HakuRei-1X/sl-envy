@@ -15,7 +15,6 @@ const FLOOD_END: f32 = 2.90;
 const DURATION: f32 = 3.70;
 
 const NIGHT: Color32 = Color32::from_rgb(5, 7, 13);
-const BLUE: Color32 = Color32::from_rgb(54, 124, 255);
 
 pub(crate) fn system_animations_enabled() -> bool {
     #[link(name = "user32")]
@@ -116,7 +115,7 @@ impl Splash {
             // The dot swells until it floods the window.
             let f = ease_in(phase(t, GOO_END, FLOOD_END));
             let radius = unit * 0.16 + (diagonal * 1.05 - unit * 0.16) * f;
-            painter.circle_filled(center, radius, BLUE);
+            painter.circle_filled(center, radius, crate::accent());
             // Dark polka dots bloom inside the flood, rippling out from the centre.
             let cols = (rect.width() / cell).ceil() as i32 + 1;
             let rows = (rect.height() / cell).ceil() as i32 + 1;
@@ -144,7 +143,7 @@ impl Splash {
                     let local = ((r - delay) / 0.55).clamp(0.0, 1.0);
                     let size = cell * 0.78 * (1.0 - ease(local));
                     if size > 0.3 {
-                        painter.circle_filled(p, size, BLUE);
+                        painter.circle_filled(p, size, crate::accent());
                         painter.circle_filled(p, (cell * 0.16).min(size * 0.5) * (1.0 - local), NIGHT);
                     }
                 }

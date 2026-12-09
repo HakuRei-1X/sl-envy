@@ -1,4 +1,4 @@
-use super::{BG, BORDER, HEADER, PANEL, accent, SEAM, TEXT, TEXT_DIM};
+use super::{BG, BORDER, HEADER, PANEL, accent, accent_ink, SEAM, TEXT, TEXT_DIM};
 use eframe::egui::{self, Color32, RichText};
 
 mod presets;
@@ -42,7 +42,7 @@ pub fn page_tab(ui: &mut egui::Ui, rect: egui::Rect, label: &str, selected: bool
     let chosen = ui.ctx().animate_bool_responsive(response.id.with("chosen"), selected);
     let painter = ui.painter_at(rect);
     if hover > 0.0 { painter.rect_filled(rect.shrink(3.0), 3, fade(Color32::from_white_alpha(10), hover)); }
-    let ink = TEXT_DIM.lerp_to_gamma(TEXT, hover).lerp_to_gamma(accent(), chosen);
+    let ink = TEXT_DIM.lerp_to_gamma(TEXT, hover).lerp_to_gamma(accent_ink(), chosen);
     let glyph = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 15.0), egui::vec2(18.0, 14.0));
     page_glyph(&painter, glyph, label, ink);
     painter.text(egui::pos2(rect.center().x, rect.bottom() - 10.0), egui::Align2::CENTER_CENTER, label,
@@ -50,7 +50,7 @@ pub fn page_tab(ui: &mut egui::Ui, rect: egui::Rect, label: &str, selected: bool
     if chosen > 0.0 {
         let w = 26.0 * chosen;
         painter.rect_filled(egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 1.5),
-            egui::vec2(w, 2.0)), 1, fade(accent(), chosen));
+            egui::vec2(w, 2.0)), 1, fade(accent_ink(), chosen));
     }
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
     response.on_hover_text(format!("{label} page"))
@@ -175,7 +175,7 @@ pub fn track_headers(ui: &mut egui::Ui, column: egui::Rect, lanes: egui::Rect, h
                     (TrackGlyph::Speaker, true) => "Unmute track", (TrackGlyph::Speaker, false) => "Mute track",
                     (TrackGlyph::Lock, true) => "Unlock track", (TrackGlyph::Lock, false) => "Lock track",
                 });
-            let active = match glyph { TrackGlyph::Lock => accent(), _ => Color32::from_rgb(232, 150, 70) };
+            let active = match glyph { TrackGlyph::Lock => accent_ink(), _ => Color32::from_rgb(232, 150, 70) };
             let fill = if on { active.gamma_multiply(0.22) } else if response.hovered() { Color32::from_white_alpha(14) } else { Color32::TRANSPARENT };
             painter.rect_filled(rect, 3, fill);
             let ink = if on { active } else if response.hovered() { TEXT } else { TEXT_DIM };
@@ -458,7 +458,7 @@ pub(crate) fn button_face(ui: &egui::Ui, response: &egui::Response,
         egui::Shape::rect_stroke(rect, 3, (1.0, border), egui::StrokeKind::Inside)];
     if response.has_focus() {
         shapes.push(egui::Shape::rect_stroke(rect.expand(1.0), 4,
-            (1.5, accent()), egui::StrokeKind::Outside));
+            (1.5, accent_ink()), egui::StrokeKind::Outside));
     }
     egui::Shape::Vec(shapes)
 }
@@ -486,7 +486,7 @@ pub fn timeline_label(painter: &egui::Painter, rect: egui::Rect, label: &str) {
 }
 
 pub fn timeline_outline(painter: &egui::Painter, rect: egui::Rect, color: Color32, active: bool) {
-    let ink = if active { accent() }
+    let ink = if active { accent_ink() }
         else { color.lerp_to_gamma(Color32::WHITE, 0.34) };
     if rect.width() <= 3.0 {
         painter.vline(rect.center().x, rect.y_range(), (rect.width(), ink));
@@ -612,7 +612,7 @@ pub fn toggle(ui: &mut egui::Ui, current: &mut bool, label: &str) -> egui::Respo
             egui::pos2(response.rect.right()-14.0,response.rect.center().y),egui::vec2(19.0,12.0));
         ui.painter().rect_filled(badge,2,fade(accent(),on));
         ui.painter().text(badge.center(),egui::Align2::CENTER_CENTER,"On",
-            egui::FontId::proportional(10.0),fade(Color32::BLACK,on));
+            egui::FontId::proportional(10.0),fade(Color32::WHITE,on));
     }
     if response.clicked() {
         *current = !*current;
@@ -791,7 +791,7 @@ pub fn asset_tile(ui: &mut egui::Ui, title: &str, summary: &str, selected: bool,
     painter.rect_filled(thumb, 3, BG);
     thumbnail(&painter.with_clip_rect(thumb), thumb);
     if hover > 0.0 { painter.rect_filled(thumb, 3, fade(Color32::from_white_alpha(18), hover)); }
-    let ring = BORDER.lerp_to_gamma(Color32::from_gray(150), hover * 0.6).lerp_to_gamma(accent(), chosen);
+    let ring = BORDER.lerp_to_gamma(Color32::from_gray(150), hover * 0.6).lerp_to_gamma(accent_ink(), chosen);
     painter.rect_stroke(thumb, 3, (if chosen > 0.0 { 2.0 } else { 1.0 }, ring), egui::StrokeKind::Outside);
     for (text, size, color, y) in [(title, 12.0, TEXT, 4.0), (summary, 10.5, TEXT_DIM, 20.0)] {
         let mut layout = egui::text::LayoutJob::simple(text.into(), egui::FontId::proportional(size), color, width);

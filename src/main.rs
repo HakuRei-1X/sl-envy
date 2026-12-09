@@ -63,7 +63,14 @@ const HEADER: Color32 = Color32::from_rgb(38, 40, 46);
 const SEAM: Color32 = Color32::from_rgb(9, 9, 11);
 const BORDER: Color32 = Color32::from_rgb(58, 61, 69);
 /// Accent colour, switchable in Preferences.
-static ACCENT_RGB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x367CFF);
+static ACCENT_RGB: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x6E263D);
+/// The accent lifted to a readable lightness, for text, thin lines and
+/// markers on the dark panels (a deep accent such as wine stays exact in fills).
+fn accent_ink() -> Color32 {
+    let a = accent();
+    let lum = 0.2126 * a.r() as f32 + 0.7152 * a.g() as f32 + 0.0722 * a.b() as f32;
+    if lum >= 150.0 { a } else { a.lerp_to_gamma(Color32::WHITE, ((150.0 - lum) / (255.0 - lum)).clamp(0.0, 0.85)) }
+}
 fn accent() -> Color32 { let v = ACCENT_RGB.load(std::sync::atomic::Ordering::Relaxed); Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8) }
 fn set_accent(color: Color32) { ACCENT_RGB.store(u32::from(color.r()) << 16 | u32::from(color.g()) << 8 | u32::from(color.b()), std::sync::atomic::Ordering::Relaxed); }
 const TEXT: Color32 = Color32::from_rgb(224, 226, 232);
@@ -280,7 +287,7 @@ impl NativeEditor {
         style.visuals.faint_bg_color = HEADER;
         style.visuals.collapsing_header_frame = true;
         style.visuals.slider_trailing_fill = true;
-        style.visuals.hyperlink_color = accent();
+        style.visuals.hyperlink_color = accent_ink();
         style.visuals.striped = true;
         style.spacing.item_spacing = egui::vec2(6.0, 5.0);
         style.spacing.button_padding = egui::vec2(9.0, 4.0);
@@ -2313,7 +2320,7 @@ impl NativeEditor {
                     let x = r.left() + rect.width() * (key.time / duration) as f32;
                     painter.with_clip_rect(r.intersect(painter.clip_rect())).line_segment(
                         [egui::pos2(x,r.bottom()-7.0),egui::pos2(x,r.bottom()-2.0)],
-                        egui::Stroke::new(2.0_f32,accent()));
+                        egui::Stroke::new(2.0_f32,accent_ink()));
                 }
             }
             for (index,image) in self.project.images.iter().enumerate() {
@@ -2398,7 +2405,7 @@ impl NativeEditor {
                         _ => None,
                     }));
                     painter.rect_filled(selection, 2, Color32::WHITE.gamma_multiply(0.11));
-                    painter.rect_stroke(selection, 2, (1.0, accent()), egui::StrokeKind::Inside);
+                    painter.rect_stroke(selection, 2, (1.0, accent_ink()), egui::StrokeKind::Inside);
                     if response.drag_stopped() { self.open_inspector(Inspector::Lyrics); }
                     ctx.request_repaint();
                 }
@@ -2547,10 +2554,10 @@ impl NativeEditor {
             }
             let x = rect.left() + rect.width() * (self.playhead / duration) as f32;
             painter.line_segment([egui::pos2(x,rect.top()),egui::pos2(x,rect.bottom())],
-                egui::Stroke::new(1.5_f32, accent()));
+                egui::Stroke::new(1.5_f32, accent_ink()));
             if visible.x_range().contains(x) {
                 let flag = egui::Rect::from_min_size(egui::pos2((x - 32.0).clamp(visible.left(), (visible.right() - 64.0).max(visible.left())), rect.top()), egui::vec2(64.0, 13.0));
-                painter.rect_filled(flag, 2.0, accent());
+                painter.rect_filled(flag, 2.0, accent_ink());
                 painter.text(flag.center(), egui::Align2::CENTER_CENTER, srt::timecode(self.playhead), egui::FontId::monospace(9.0), BG);
             }
             });
