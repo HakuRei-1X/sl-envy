@@ -23,7 +23,7 @@
 
 </script>
 
-<aside class="inspector" aria-label="Inspector">
+<aside class="inspector glass enter" aria-label="Inspector">
   <div class="bar"><strong>Inspector</strong>{#if shown}<span class="kind">{shown.kind}</span>{/if}</div>
   {#if shown}
     <div class="body">
@@ -36,7 +36,7 @@
 </aside>
 
 <style>
-  .inspector { width: 320px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .inspector { width: 320px; flex: none; display: flex; flex-direction: column; min-height: 0; }
   .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
   .bar strong { color: var(--text); font-weight: 600; }
   .kind { font-size: 11px; padding: 1px 8px; border-radius: 9px; background: var(--wine-deep); color: var(--rose); }

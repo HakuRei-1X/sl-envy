@@ -30,7 +30,7 @@
   }
 </script>
 
-<section class="look" aria-label="Look">
+<section class="look glass enter" aria-label="Look">
   <div class="bar"><span>Look</span><span>Whole video</span></div>
   <div class="body">
     <h3>Quick looks</h3>
@@ -46,7 +46,7 @@
 </section>
 
 <style>
-  .look { width: 400px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .look { width: 400px; flex: none; display: flex; flex-direction: column; min-height: 0; }
   .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
   .body { padding: 8px 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
   h3 { margin: 6px 0 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }

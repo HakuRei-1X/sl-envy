@@ -41,7 +41,7 @@
   }
 </script>
 
-<section class="deliver" aria-label="Deliver">
+<section class="deliver glass enter" aria-label="Deliver">
   <div class="bar"><span>Deliver</span><span>{project.width}×{project.height} · {Math.round(project.fps)} fps · {shortTime(project.duration)}</span></div>
   <div class="body">
     <h3>Where is it going?</h3>
@@ -77,7 +77,7 @@
 </section>
 
 <style>
-  .deliver { width: 460px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .deliver { width: 460px; flex: none; display: flex; flex-direction: column; min-height: 0; }
   .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
   .body { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
   h3 { margin: 4px 0 0; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }

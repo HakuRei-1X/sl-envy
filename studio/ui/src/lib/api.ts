@@ -351,3 +351,21 @@ function demoProject(): ProjectView {
     beats,
   };
 }
+
+export interface AiPrefs { ai_provider: number; ai_model_path: string; ai_url: string; ai_model: string; ai_key: string; ai_assistant_dir: string }
+export interface AiStatus { prefs: AiPrefs; found: string | null }
+const demoAi: AiStatus = { prefs: { ai_provider: 0, ai_model_path: '', ai_url: 'http://localhost:11434/v1', ai_model: '', ai_key: '', ai_assistant_dir: '' }, found: null };
+export async function aiSettings(): Promise<AiStatus> {
+  if (!inTauri) return structuredClone(demoAi);
+  return invoke<AiStatus>('ai_settings');
+}
+export async function setAiSettings(prefs: AiPrefs): Promise<AiStatus> {
+  if (!inTauri) { demoAi.prefs = { ...prefs }; return structuredClone(demoAi); }
+  return invoke<AiStatus>('set_ai_settings', { prefs });
+}
+export async function pickAiPath(kind: 'folder' | 'model'): Promise<string | null> {
+  if (!inTauri) return kind === 'folder' ? 'C:\\Sl-Envy\\assistant' : 'C:\\Models\\my-model.gguf';
+  return invoke<string | null>('pick_ai_path', { kind });
+}
+/** Errors Studio marks with this prefix get a "Set up Céline" button. */
+export const SETUP = '[setup] ';

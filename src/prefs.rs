@@ -52,6 +52,7 @@ pub struct Prefs {
     pub ai_url: String,
     pub ai_model: String,
     pub ai_key: String,
+    pub ai_assistant_dir: String,
 }
 
 impl Default for Prefs {
@@ -64,7 +65,7 @@ impl Default for Prefs {
             whisper_model: String::new(), language: "auto".into(), caption_mode: "impact".into(),
             lead_in: 0.08, word_alignment: true, hardware_export: true,
             ai_provider: 0, ai_model_path: String::new(), ai_url: "http://localhost:11434/v1".into(),
-            ai_model: String::new(), ai_key: String::new(),
+            ai_model: String::new(), ai_key: String::new(), ai_assistant_dir: String::new(),
         }
     }
 }

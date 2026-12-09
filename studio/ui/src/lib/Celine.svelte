@@ -2,7 +2,8 @@
   // Céline's panel: real chat through the engine's AI core. Drafts are
   // previewed in the viewer and only change the project when kept.
   import { onMount } from 'svelte';
-  import { askCeline, keepDraft, onCelineStep, previewDraft, type CelineDraft, type Update } from './api';
+  import { askCeline, keepDraft, onCelineStep, previewDraft, SETUP, type CelineDraft, type Update } from './api';
+  import CelineSettings from './CelineSettings.svelte';
 
   let { playhead, onkept, onundo, onpreview }: {
     playhead: number;
@@ -11,7 +12,8 @@
     onpreview: () => void;
   } = $props();
 
-  type Message = { from: 'you' | 'celine'; text: string; drafts?: CelineDraft[]; kept?: number | null; error?: boolean };
+  type Message = { from: 'you' | 'celine'; text: string; drafts?: CelineDraft[]; kept?: number | null; error?: boolean; setup?: boolean };
+  let settings = $state(false);
   let messages = $state<Message[]>([]);
   let thinking = $state(false);
   let steps = $state<string[]>([]);
@@ -39,7 +41,9 @@
       const answer = await askCeline(request, past, playhead);
       messages.push({ from: 'celine', text: answer.reply || (answer.drafts.length ? 'Here are some drafts.' : 'I can help with editing and tools in this app.'), drafts: answer.drafts.length ? answer.drafts : undefined });
     } catch (error) {
-      messages.push({ from: 'celine', text: String(error), error: true });
+      const text = String(error);
+      const setup = text.startsWith(SETUP);
+      messages.push({ from: 'celine', text: setup ? text.slice(SETUP.length) : text, error: true, setup });
     } finally {
       thinking = false;
     }
@@ -75,21 +79,23 @@
   }
 </script>
 
-<aside class="celine" aria-label="Céline">
-  {#if thinking}
-    <div class="blob a" aria-hidden="true"></div>
-    <div class="blob b" aria-hidden="true"></div>
-    <div class="blob c" aria-hidden="true"></div>
-  {/if}
+<aside class="celine glass enter" class:busy={thinking} aria-label="Céline">
+  <div class="blob a" aria-hidden="true"></div>
+  <div class="blob b" aria-hidden="true"></div>
+  <div class="blob c" aria-hidden="true"></div>
   <div class="frost">
     <header>
       <div class="orb" class:breathe={thinking} aria-hidden="true"><span></span></div>
       <strong>Céline</strong>
       <span class="status">{thinking ? 'Working' : 'Ready'}</span>
+      <button class="ib gear" class:on={settings} onclick={() => (settings = !settings)} aria-label="Céline settings" title="Céline settings">⚙</button>
     </header>
+    {#if settings}
+    <CelineSettings onclose={() => (settings = false)} />
+    {:else}
     <div class="body" bind:this={body}>
       {#each messages as message, i (i)}
-        <div class="msg {message.from}" class:error={message.error}>{message.text}</div>
+        <div class="msg {message.from}" class:error={message.error}>{message.text}{#if message.setup}<button class="setup" onclick={() => (settings = true)}>Set up Céline</button>{/if}</div>
         {#if message.drafts}
           {#each message.drafts as d, n (n)}
             <div class="draft" class:on={previewing === n && message.kept === undefined}>
@@ -128,12 +134,14 @@
         <button type="submit" aria-label="Send" disabled={!draft.trim() || thinking}>↑</button>
       </form>
     </div>
+    {/if}
   </div>
 </aside>
 
 <style>
-  .celine { width: 380px; flex: none; position: relative; overflow: hidden; background: #17151a; display: flex; flex-direction: column; }
-  .blob { position: absolute; border-radius: 50%; filter: blur(2px); }
+  .celine { width: 380px; flex: none; position: relative; overflow: hidden; background: rgba(23, 21, 26, .55); display: flex; flex-direction: column; }
+  .blob { position: absolute; border-radius: 50%; filter: blur(2px); transition: opacity .8s ease, filter .8s ease; }
+  .celine:not(.busy) .blob { opacity: .28; filter: blur(30px); animation-duration: 18s; }
   .a { left: -40px; top: 60px; width: 240px; height: 240px; background: #7a2a46; opacity: .9; animation: driftA 7s ease-in-out infinite; }
   .b { right: -60px; top: 200px; width: 260px; height: 260px; background: #4b2a7a; opacity: .85; animation: driftB 9s ease-in-out infinite; }
   .c { left: 80px; bottom: -60px; width: 220px; height: 220px; background: #a04a5c; opacity: .7; animation: driftC 6s ease-in-out infinite; }
@@ -163,6 +171,9 @@
   @keyframes dots { 0%, 80%, 100% { opacity: .25; transform: translateY(0) } 40% { opacity: 1; transform: translateY(-3px) } }
   .shim { height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgba(255,255,255,.06) 0, rgba(255,255,255,.22) 50%, rgba(255,255,255,.06) 100%); background-size: 160px 100%; background-repeat: no-repeat; animation: shimmer 1.6s linear infinite; }
   @keyframes shimmer { 0% { background-position: -160px 0 } 100% { background-position: 320px 0 } }
+  .gear { margin-left: 6px; font-size: 14px; opacity: .7; }
+  .gear.on, .gear:hover { opacity: 1; }
+  .setup { display: block; margin-top: 8px; height: 28px; padding: 0 12px; border-radius: 8px; border: 0; color: #fff; background: linear-gradient(180deg, #8a3550, #5a1e31); font-weight: 600; }
   .msg.error { border-color: rgba(233, 162, 187, .45); color: #f2d6e0; }
   .draft { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); }
   .draft.on { border-color: var(--rose); box-shadow: 0 0 0 1px rgba(233, 162, 187, .35); }

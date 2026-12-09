@@ -88,7 +88,7 @@
   }
 </script>
 
-<section class="lyrics" aria-label="Lyrics">
+<section class="lyrics glass enter" aria-label="Lyrics">
   <div class="bar"><span>Lyrics</span><span>{project.lyrics.length} lines</span></div>
   <div class="checker">
     <form onsubmit={(e) => { e.preventDefault(); title = query; search(); }}>
@@ -137,7 +137,7 @@
 </section>
 
 <style>
-  .lyrics { width: 460px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .lyrics { width: 460px; flex: none; display: flex; flex-direction: column; min-height: 0; }
   .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
   .checker { padding: 12px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--hair); max-height: 60%; overflow-y: auto; }
   form { display: flex; gap: 6px; }

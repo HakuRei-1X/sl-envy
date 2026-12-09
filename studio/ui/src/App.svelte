@@ -196,8 +196,9 @@
 
 <svelte:window onkeydown={key} />
 
+<div class="ambient" aria-hidden="true"><i class="a"></i><i class="b"></i><i class="c"></i></div>
 <div class="app">
-  <header class="top">
+  <header class="top glass">
     <button class="ib" onclick={fresh}>New</button>
     <button class="ib" onclick={() => open()}>Open…</button>
     <button class="ib" onclick={addMedia}>Import…</button>
@@ -222,7 +223,7 @@
     {:else if page === 'Deliver' && project}
     <Deliver {project} />
     {:else}
-    <section class="pool" class:wide={page === 'Media'} aria-label="Media pool">
+    <section class="pool glass enter" class:wide={page === 'Media'} aria-label="Media pool">
       <div class="bar"><span>Media</span><span class="poolbar">{project ? `${project.media.length} items` : ''}{#if project}<button class="ib" onclick={addMedia} title="Import videos, sounds or pictures (Ctrl+I)">+ Import</button>{/if}</span></div>
       {#if project && !project.media.length}
         <div class="welcome">
@@ -252,12 +253,12 @@
     </section>
     {/if}
 
-    <section class="monitor" aria-label="Viewer">
+    <section class="monitor glass" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
       <Viewer {project} {playhead} {playing} {refresh} bind:size={viewerSize} />
       <div class="transport">
         <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
-        <button class="play" aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space). J back, K stop, L play" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
+        <button class="play" class:live={playing} aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space). J back, K stop, L play" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
         <button class="ib" aria-label="Forward one second" onclick={() => step(1)} disabled={!project}>⏭</button>
       </div>
     </section>
@@ -265,7 +266,7 @@
     {#if side === 'celine'}<Celine {playhead} onkept={(u) => { current = u; refresh++; }} onundo={() => change({ op: 'undo' })} onpreview={() => refresh++} />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
   </div>
 
-  <section class="lower">
+  <section class="lower glass">
     <div class="tools">
       <button class="ib" class:on={tool === 'select'} aria-pressed={tool === 'select'} title="Select, move and trim (A)" onclick={() => (tool = 'select')}>Select</button>
       <button class="ib" class:on={tool === 'blade'} aria-pressed={tool === 'blade'} title="Click a video clip to cut it (B). S cuts at the playhead." onclick={() => (tool = 'blade')}>Blade</button>
@@ -289,27 +290,31 @@
 </div>
 
 <style>
-  .app { height: 100%; display: flex; flex-direction: column; }
-  .top { height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .app { height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .top { height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; overflow: visible; }
   .title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { margin-left: 6px; color: var(--muted); font-size: 11px; }
   .sep { width: 1px; height: 18px; margin: 0 4px; background: #2c2c31; }
   .badge { margin-right: 6px; padding: 2px 8px; border-radius: 10px; background: #26262b; color: var(--muted); font-size: 11px; }
   .celine-toggle { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--wine); background: transparent; color: #f2d6e0; font-weight: 600; display: flex; align-items: center; gap: 6px; }
-  .celine-toggle.on { background: var(--wine-deep); }
+  .celine-toggle.on { background: linear-gradient(180deg, rgba(110, 38, 61, .8), rgba(58, 24, 35, .8)); box-shadow: 0 0 18px rgba(110, 38, 61, .5); }
+  .celine-toggle span { animation: orbPulse 2.6s ease-in-out infinite; }
+  @keyframes orbPulse { 50% { box-shadow: 0 0 0 4px rgba(233, 162, 187, .18); } }
   .celine-toggle span { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); }
 
-  .upper { height: 62%; min-height: 300px; display: flex; gap: 1px; background: var(--line); }
+  .upper { height: 60%; min-height: 300px; display: flex; gap: 8px; }
   .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
   .bar strong { color: var(--text); font-weight: 600; }
   .tc { color: var(--soft); }
 
   .pool.wide { width: 620px; }
   .pool.wide .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .pool { width: 360px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .pool { width: 360px; flex: none; transition: width .3s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column; min-height: 0; }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; overflow-y: auto; align-content: start; }
   .thumb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-  .swatch { aspect-ratio: 16 / 9; border-radius: 4px; display: flex; align-items: flex-end; padding: 4px 6px; }
+  .thumb { transition: transform .18s ease; }
+  .thumb:hover { transform: translateY(-2px); }
+  .swatch { aspect-ratio: 16 / 9; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .06); display: flex; align-items: flex-end; padding: 4px 6px; }
   .swatch span { font-size: 10px; color: rgba(255, 255, 255, .45); text-transform: uppercase; letter-spacing: .06em; }
   .name { font-size: 11px; color: #bdbac0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .welcome { padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; color: var(--muted); line-height: 1.5; }
@@ -317,21 +322,25 @@
   .starts { display: flex; gap: 8px; }
   .secondary { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid #3a3a40; background: transparent; color: var(--soft); }
   .poolbar { display: flex; align-items: center; gap: 8px; }
-  .primary { align-self: flex-start; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--wine); color: #fff; font-weight: 600; }
+  .primary { align-self: flex-start; height: 34px; padding: 0 16px; border: 0; border-radius: 10px; background: linear-gradient(180deg, #84304b, #5a1f33); color: #fff; font-weight: 600; box-shadow: 0 4px 16px rgba(110, 38, 61, .45); }
+  .primary:hover { box-shadow: 0 4px 22px rgba(233, 162, 187, .3); }
 
-  .monitor { flex: 1; min-width: 0; background: var(--panel); display: flex; flex-direction: column; }
+  .monitor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .transport { height: 52px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; border-top: 1px solid var(--hair); }
   .transport .ib { width: 36px; height: 32px; padding: 0; font-size: 14px; color: var(--soft); }
-  .play { width: 44px; height: 32px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-size: 14px; }
+  .play { width: 48px; height: 34px; border: 0; border-radius: 17px; background: linear-gradient(180deg, #84304b, #5a1f33); color: #fff; font-size: 14px; box-shadow: 0 4px 16px rgba(110, 38, 61, .5); }
+  .play:hover:not(:disabled) { box-shadow: 0 4px 22px rgba(233, 162, 187, .35); }
+  .play.live { animation: playGlow 1.8s ease-in-out infinite; }
+  @keyframes playGlow { 50% { box-shadow: 0 0 0 6px rgba(233, 162, 187, .12), 0 4px 26px rgba(233, 162, 187, .45); } }
 
-  .lower { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); }
+  .lower { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .tools { height: 38px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--hair); }
   .tools .ib { color: var(--soft); }
   .beats { margin-left: auto; color: var(--muted); }
-  .pages { height: 44px; flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--panel-2); border-top: 1px solid var(--line); }
-  .pages button { height: 36px; min-width: 88px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); }
-  .pages button.on { border-bottom-color: var(--rose); color: #fff; }
+  .pages { height: 46px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; background: rgba(0, 0, 0, .18); border-top: 1px solid var(--hair); }
+  .pages button { position: relative; height: 32px; min-width: 92px; border: 0; border-radius: 16px; background: transparent; color: var(--muted); }
+  .pages button.on { color: #fff; background: linear-gradient(180deg, rgba(110, 38, 61, .75), rgba(74, 26, 42, .75)); box-shadow: 0 0 0 1px rgba(233, 162, 187, .28), 0 4px 18px rgba(110, 38, 61, .45); }
   .pages button:hover { color: var(--text); }
 
-  .notice { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: 520px; padding: 10px 14px; border-radius: 10px; background: rgba(30, 26, 32, .82); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(18px); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+  .notice { animation: enter .3s ease both; position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: 520px; padding: 10px 14px; border-radius: 10px; background: rgba(30, 26, 32, .82); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(18px); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
 </style>

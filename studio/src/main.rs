@@ -32,6 +32,24 @@ fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>)
 
 /// Opens a project file: the path given, or one picked in a dialog.
 #[tauri::command]
+fn ai_settings() -> celine::AiStatus { celine::status() }
+
+#[tauri::command]
+fn set_ai_settings(prefs: sl_envy_engine::assistant::AiPrefs) -> Result<celine::AiStatus, String> {
+    sl_envy_engine::assistant::save_ai_prefs(&prefs)?;
+    Ok(celine::status())
+}
+
+/// Picks the runtime folder (kind "folder") or a GGUF model file.
+#[tauri::command]
+fn pick_ai_path(kind: String) -> Option<String> {
+    let dialog = rfd::FileDialog::new();
+    let picked = if kind == "folder" { dialog.set_title("Folder with llama-completion.exe and model.gguf").pick_folder() }
+        else { dialog.add_filter("GGUF model", &["gguf"]).pick_file() };
+    picked.map(|p| p.display().to_string())
+}
+
+#[tauri::command]
 fn open_project(app: State<'_, App>, path: Option<String>) -> Result<Option<Update>, String> {
     let path = match path {
         Some(path) => PathBuf::from(path),
@@ -301,7 +319,7 @@ fn main() {
                 None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
+        .invoke_handler(tauri::generate_handler![ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

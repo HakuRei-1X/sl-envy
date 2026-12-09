@@ -18,14 +18,19 @@ pub struct DraftView { pub title: String, pub lines: Vec<String> }
 #[derive(Serialize)]
 pub struct Answer { pub reply: String, pub drafts: Vec<DraftView> }
 
-/// The bundled runtime: `assistant` beside the exe, or one folder up (Studio
-/// sits in a subfolder of the current editor's folder).
-fn runtime_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let here = exe.parent()?;
-    [here.join("assistant"), here.parent()?.join("assistant")]
-        .into_iter().find(|d| d.join("llama-completion.exe").is_file())
+/// What Studio knows about Céline's AI: the saved settings and the bundled
+/// runtime it found, if any.
+#[derive(Serialize)]
+pub struct AiStatus { pub prefs: assistant::AiPrefs, pub found: Option<String> }
+
+pub fn status() -> AiStatus {
+    let prefs = assistant::ai_prefs();
+    let found = assistant::find_runtime(&prefs.ai_assistant_dir).map(|d| d.display().to_string());
+    AiStatus { prefs, found }
 }
+
+/// Marks an error the UI answers with a "Set up Céline" button.
+pub const SETUP: &str = "[setup] ";
 
 pub fn step(app: &AppHandle, text: &str) {
     let _ = app.emit("celine-step", text);
@@ -33,10 +38,11 @@ pub fn step(app: &AppHandle, text: &str) {
 
 pub fn ask(app: &AppHandle, request: &str, history: &[String], project: &Project, playhead: f64)
     -> Result<(String, Vec<assistant::Drafted>), String> {
-    let backend = assistant::backend_from_preferences();
-    let dir = runtime_dir();
-    if backend.kind == 0 && dir.is_none() {
-        return Err("I can't find my local model next to Studio. Put the assistant folder beside it, or choose an AI server or model file in the current editor under Preferences > AI assistant.".into());
+    let prefs = assistant::ai_prefs();
+    let backend = prefs.backend();
+    let dir = assistant::find_runtime(&prefs.ai_assistant_dir);
+    if backend.kind != 2 && dir.is_none() {
+        return Err(format!("{SETUP}I couldn't find my local model yet. Open my settings and pick the folder that holds llama-completion.exe and model.gguf, or point me at an AI server."));
     }
     assistant::set_backend(backend.clone());
     step(app, &match backend.kind { 2 => "Asking your AI server", 1 => "Asking your model", _ => "Asking my local model" }.to_string());

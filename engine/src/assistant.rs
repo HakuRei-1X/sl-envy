@@ -3,7 +3,7 @@
 //! (bundled, the user's own GGUF file, or an OpenAI-compatible server).
 //! Every call goes through the safety gate in `guarded`.
 use crate::model::Project;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, process::Stdio};
 
 /// A checked draft: its title, one line per edit, and the project after it.
@@ -499,20 +499,100 @@ pub fn chat(request: &str, history: &[String], project: &Project, playhead: f64,
     Ok((answer.reply, drafts))
 }
 
-/// The backend the user chose in the current editor's Preferences.
-pub fn backend_from_preferences() -> AiBackend {
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Prefs { ai_provider: u8, ai_model_path: String, ai_url: String, ai_model: String, ai_key: String }
-    let path = crate::storage::data_dir().join("preferences.json");
-    let p: Prefs = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-    AiBackend { kind: p.ai_provider.min(2), model_path: p.ai_model_path, url: p.ai_url, model: p.ai_model, key: p.ai_key }
+/// The AI fields of the shared `preferences.json` (Classic and Studio both
+/// read them). Other fields in that file are kept when these are saved.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct AiPrefs {
+    pub ai_provider: u8,
+    pub ai_model_path: String,
+    pub ai_url: String,
+    pub ai_model: String,
+    pub ai_key: String,
+    /// A folder holding `llama-completion.exe` and `model.gguf`, chosen by
+    /// the user. Empty means "look in the usual places".
+    pub ai_assistant_dir: String,
+}
+
+impl Default for AiPrefs {
+    fn default() -> Self {
+        AiPrefs { ai_provider: 0, ai_model_path: String::new(), ai_url: "http://localhost:11434/v1".into(),
+            ai_model: String::new(), ai_key: String::new(), ai_assistant_dir: String::new() }
+    }
+}
+
+impl AiPrefs {
+    pub fn backend(&self) -> AiBackend {
+        AiBackend { kind: self.ai_provider.min(2), model_path: self.ai_model_path.clone(),
+            url: self.ai_url.clone(), model: self.ai_model.clone(), key: self.ai_key.clone() }
+    }
+}
+
+fn preferences_path() -> std::path::PathBuf { crate::storage::data_dir().join("preferences.json") }
+
+pub fn ai_prefs() -> AiPrefs {
+    std::fs::read_to_string(preferences_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Writes the AI fields into `preferences.json`, keeping every other field.
+pub fn save_ai_prefs(prefs: &AiPrefs) -> Result<(), String> {
+    let path = preferences_path();
+    let mut all: serde_json::Map<String, serde_json::Value> = std::fs::read_to_string(&path).ok()
+        .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    if let serde_json::Value::Object(ai) = serde_json::to_value(prefs).map_err(|e| e.to_string())? {
+        all.extend(ai);
+    }
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir).map_err(|e| e.to_string())?; }
+    let text = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+/// The backend the user chose in Preferences.
+pub fn backend_from_preferences() -> AiBackend { ai_prefs().backend() }
+
+/// True when `dir` holds the bundled runtime and its model.
+pub fn is_runtime(dir: &std::path::Path) -> bool {
+    dir.join("llama-completion.exe").is_file() && dir.join("model.gguf").is_file()
+}
+
+/// Finds the bundled runtime: the folder the user chose, then `assistant`
+/// beside the exe or a folder up, then beside any editor in the parent
+/// folder, then the copy the Offline build extracted (newest first).
+pub fn find_runtime(chosen: &str) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let mut places: Vec<PathBuf> = Vec::new();
+    let chosen = chosen.trim();
+    if !chosen.is_empty() {
+        let chosen = PathBuf::from(chosen);
+        places.push(chosen.join("assistant"));
+        places.push(chosen);
+    }
+    if let Some(here) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) {
+        places.push(here.join("assistant"));
+        if let Some(up) = here.parent() {
+            places.push(up.join("assistant"));
+            if let Ok(entries) = std::fs::read_dir(up) {
+                places.extend(entries.flatten().map(|e| e.path().join("assistant")));
+            }
+        }
+    }
+    places.push(crate::storage::data_dir().join("assistant"));
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        let mut extracted: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(local.join("SL Envy").join("Offline"))
+            .into_iter().flatten().flatten()
+            .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path().join("assistant")))
+            .collect();
+        extracted.sort_by(|a, b| b.0.cmp(&a.0));
+        places.extend(extracted.into_iter().map(|(_, p)| p));
+    }
+    places.into_iter().find(|d| is_runtime(d))
 }
 
 pub fn infer(input: String, on_edit: impl FnOnce()) -> Result<Answer, String> {
-    let dir = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("assistant");
+    let dir = match find_runtime(&ai_prefs().ai_assistant_dir) {
+        Some(dir) => dir,
+        None => std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("assistant"),
+    };
     guarded(input, |input| infer_with_progress(input, &dir, on_edit))
 }
 
