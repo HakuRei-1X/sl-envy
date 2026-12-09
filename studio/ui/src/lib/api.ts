@@ -516,7 +516,13 @@ export interface NativePlan {
   duration: number; segments: NativeSegment[]; video_sound: boolean; sounds: NativeSound[];
   captions: { start: number; end: number; text: string }[];
   look: { size: number; bold: boolean; italic: boolean; uppercase: boolean; outline: number; outline_color: string; color: string; margin: number; vertical: 'top' | 'middle' | 'bottom'; height: number };
+  grade?: NativeGrade; adjustments?: NativeAdjust[]; images?: NativeImage[]; bars?: NativeBars[];
 }
+export interface NativeGrade { brightness: number; contrast: number; saturation: number; hue: number; grayscale: number; sepia: number; invert: number; blur: number; vignette: number;
+  zoom: number; rotation: number; flip_h: boolean; flip_v: boolean; shake: number; shake_speed: number; temperature: number; tint: number; gamma: number }
+export interface NativeAdjust { start: number; end: number; brightness: number; contrast: number; saturation: number; hue: number; blur: number; shake: number; flash: number; punch: number }
+export interface NativeImage { path: string; start: number; end: number; x: number; y: number; width: number; opacity: number; rotation: number; fade: number; blur: number; keys: number[][] }
+export interface NativeBars { start: number; end: number; height: number; mode: string; enter: number; exit: number }
 export async function nativePlan(): Promise<NativePlan | null> {
   if (!inTauri) return (globalThis as { __demoPlan?: NativePlan }).__demoPlan ?? null;
   return invoke<NativePlan>('native_plan');

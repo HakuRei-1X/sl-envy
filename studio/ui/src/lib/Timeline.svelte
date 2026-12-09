@@ -65,15 +65,16 @@
   });
 
   // Waveform peaks by source path, fetched once per file.
-  let waves = $state<Record<string, Wave | null>>({});
+  // Raw state: peaks are read in tight loops and must not go through proxies.
+  let waves = $state.raw<Record<string, Wave | null>>({});
   $effect(() => {
     if (!project) return;
     const paths = new Set([...project.clips, ...project.audio].flatMap((i) => (i.wave ? [i.wave.path] : [])));
     untrack(() => {
       for (const path of paths) {
         if (path in waves) continue;
-        waves[path] = null;
-        waveform(path).then((wave) => (waves[path] = wave)).catch(() => {});
+        waves = { ...waves, [path]: null };
+        waveform(path).then((wave) => (waves = { ...waves, [path]: wave })).catch(() => {});
       }
     });
   });
@@ -141,7 +142,8 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, width, height);
     if (!project) return;
-    void scroll; void pps; void playhead; void override; void selected; void waves;
+    // The playhead is a separate layer, so playback doesn't repaint the lanes.
+    void scroll; void pps; void override; void selected; void waves;
 
     for (const lane of lanes) {
       g.fillStyle = 'rgba(255, 255, 255, .035)';
@@ -234,19 +236,6 @@
       g.fillText(step < 1 ? `${shortTime(t)}.${Math.round((t % 1) * 10)}` : shortTime(t), tx + 4, RULER / 2);
     }
 
-    // Playhead
-    const px = Math.round(x(playhead));
-    g.save();
-    g.shadowColor = 'rgba(233,162,187,.8)';
-    g.shadowBlur = 8;
-    g.fillStyle = '#e9a2bb';
-    g.fillRect(px - 1, 0, 2, bottom);
-    g.beginPath();
-    g.moveTo(px - 6, 0);
-    g.lineTo(px + 6, 0);
-    g.lineTo(px, 8);
-    g.fill();
-    g.restore();
   });
 
   function hit(px: number, py: number): { item: Item; handle: Handle } | null {
@@ -369,12 +358,15 @@
       onpointercancel={up}
       onwheel={wheel}
     ></canvas>
+    {#if project}<div class="playhead" style:transform="translateX({Math.round(x(playhead))}px)"></div>{/if}
     {#if dropAt !== null}<div class="drop" style:left="{(dropAt - scroll) * pps}px"></div>{/if}
     {#if !project}<p class="empty">{dropAt !== null ? 'Drop to start a project with this clip' : 'No project open'}</p>{/if}
   </div>
 </div>
 
 <style>
+  .playhead { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: #e9a2bb; box-shadow: 0 0 8px rgba(233, 162, 187, .8); pointer-events: none; will-change: transform; }
+  .playhead::before { content: ''; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top: 8px solid #e9a2bb; border-bottom: 0; }
   .drop { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--rose); box-shadow: 0 0 0 3px rgba(233, 162, 187, .25); pointer-events: none; }
   .timeline { flex: 1; min-height: 0; display: flex; overflow: hidden; }
   .heads { width: 110px; flex: none; background: var(--panel-2); border-right: 1px solid var(--hair); }

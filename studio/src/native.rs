@@ -19,7 +19,27 @@ pub struct Look { pub size: f32, pub bold: bool, pub italic: bool, pub uppercase
     pub color: String, pub margin: f32, pub vertical: &'static str, pub height: u32 }
 
 #[derive(Serialize)]
-pub struct Plan { pub duration: f64, pub segments: Vec<Segment>, pub video_sound: bool, pub sounds: Vec<Sound>, pub captions: Vec<Caption>, pub look: Look }
+pub struct Plan { pub duration: f64, pub segments: Vec<Segment>, pub video_sound: bool, pub sounds: Vec<Sound>, pub captions: Vec<Caption>, pub look: Look,
+    pub grade: Grade, pub adjustments: Vec<Adjust>, pub images: Vec<Image>, pub bars: Vec<Bars> }
+
+/// The whole-video grade, as numbers the page turns into CSS filters.
+#[derive(Serialize, Default)]
+pub struct Grade { pub brightness: f64, pub contrast: f64, pub saturation: f64, pub hue: f64, pub grayscale: f64, pub sepia: f64,
+    pub invert: f64, pub blur: f64, pub vignette: f64, pub zoom: f64, pub rotation: f64, pub flip_h: bool, pub flip_v: bool,
+    pub shake: f64, pub shake_speed: f64, pub temperature: f64, pub tint: f64, pub gamma: f64 }
+
+/// A timed adjustment layer or impact (shake, flash, zoom punch).
+#[derive(Serialize)]
+pub struct Adjust { pub start: f64, pub end: f64, pub brightness: f64, pub contrast: f64, pub saturation: f64, pub hue: f64,
+    pub blur: f64, pub shake: f64, pub flash: f64, pub punch: f64 }
+
+/// An image overlay; keys are [time from start, x, y, width, opacity, rotation offset, hold].
+#[derive(Serialize)]
+pub struct Image { pub path: String, pub start: f64, pub end: f64, pub x: f64, pub y: f64, pub width: f64, pub opacity: f64,
+    pub rotation: f64, pub fade: f64, pub blur: f64, pub keys: Vec<[f64; 7]> }
+
+#[derive(Serialize)]
+pub struct Bars { pub start: f64, pub end: f64, pub height: f64, pub mode: String, pub enter: f64, pub exit: f64 }
 
 pub fn plan(p: &Project) -> Plan {
     let duration = p.duration();
@@ -45,6 +65,7 @@ pub fn plan(p: &Project) -> Plan {
             segments.push(Segment { start: a, end: b, path, source, speed });
         }
     }
+    let segments = with_slows(p, segments);
     let mut sounds = Vec::new();
     if p.music_enabled() {
         if let Some(song) = &p.song { sounds.push(Sound { path: song.display().to_string(), start: 0.0, source: 0.0, length: duration, speed: 1.0, volume: p.song_volume }); }
@@ -59,5 +80,66 @@ pub fn plan(p: &Project) -> Plan {
         outline_color: if s.outline_color.is_empty() { "#000000".into() } else { s.outline_color.clone() }, color, margin: s.margin,
         vertical: match s.vertical_position() { VerticalPosition::Top => "top", VerticalPosition::Middle => "middle", VerticalPosition::Bottom => "bottom" },
         height: p.export_height };
-    Plan { duration, segments, video_sound: p.source_audio_enabled(), sounds, captions, look }
+    let fx = &p.video_effects;
+    let grade = Grade { brightness: (1.0 + fx.brightness / 100.0).max(0.0), contrast: fx.contrast / 100.0, saturation: fx.saturation / 100.0,
+        hue: fx.hue.clamp(-180.0, 180.0), grayscale: (fx.grayscale / 100.0).clamp(0.0, 1.0), sepia: (fx.sepia / 100.0).clamp(0.0, 1.0),
+        invert: (fx.invert / 100.0).clamp(0.0, 1.0), blur: fx.blur / 1080.0, vignette: (fx.vignette / 100.0).clamp(0.0, 1.0),
+        zoom: (fx.zoom / 100.0).clamp(1.0, 4.0), rotation: fx.rotation.clamp(-45.0, 45.0), flip_h: fx.flip_horizontally, flip_v: fx.flip_vertically,
+        shake: (fx.shake / 100.0).clamp(0.0, 0.1), shake_speed: fx.shake_speed.clamp(10.0, 100.0) / 50.0,
+        temperature: fx.temperature / 100.0, tint: fx.tint / 100.0, gamma: (fx.gamma / 100.0).clamp(0.4, 2.5) };
+    let adjustments = if p.show_adjustments { p.adjustments.iter().filter_map(|a| {
+        let (start, end) = a.filter_range()?;
+        Some(Adjust { start, end, brightness: (a.brightness / 100.0).clamp(-1.0, 1.0), contrast: (a.contrast / 100.0).clamp(0.0, 2.0),
+            saturation: (a.saturation / 100.0).clamp(0.0, 3.0), hue: a.hue.clamp(-180.0, 180.0), blur: a.blur.clamp(0.0, 60.0) / 1080.0,
+            shake: (a.shake / 100.0).clamp(0.0, 1.0) * 0.035, flash: (a.flash / 100.0).clamp(0.0, 1.0) * 0.85, punch: (a.punch / 100.0).clamp(0.0, 1.0) })
+    }).collect() } else { Vec::new() };
+    let images = if p.show_images { p.images.iter().filter_map(|i| {
+        let (start, end) = p.image_range(i)?;
+        let mut keys: Vec<[f64; 7]> = i.keyframes.iter().filter(|k| k.time.is_finite() && k.time >= 0.0).map(|k| [k.time, k.x_pct as f64, k.y_pct as f64,
+            k.width_pct.clamp(1.0, 100.0) as f64, k.opacity_pct.clamp(0.0, 100.0) as f64, k.rotation_offset, if k.easing == "hold" { 1.0 } else { 0.0 }]).collect();
+        keys.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        if keys.first().is_some_and(|k| k[0] > 0.0001) { keys.insert(0, [0.0, i.x_pct as f64, i.y_pct as f64, i.width_pct.clamp(1.0, 100.0) as f64, 100.0, 0.0, 0.0]); }
+        Some(Image { path: i.path.display().to_string(), start, end, x: i.x_pct as f64, y: i.y_pct as f64, width: i.width_pct.clamp(1.0, 100.0) as f64,
+            opacity: (i.opacity / 100.0).clamp(0.0, 1.0) as f64, rotation: i.rotation, fade: (i.fade_ms / 1000.0).clamp(0.0, (end - start) / 2.0),
+            blur: i.blur.clamp(0.0, 100.0) / 1080.0, keys })
+    }).collect() } else { Vec::new() };
+    let full = p.duration();
+    let bars = p.cinema_layers().filter_map(|b| {
+        let (start, end) = b.range(full)?;
+        Some(Bars { start, end, height: b.height_pct.clamp(0.0, 30.0) as f64 / 100.0, mode: b.mode.clone(),
+            enter: (b.enter_seconds as f64).clamp(0.1, 6.0).min((end - start) * 0.48), exit: (b.exit_seconds as f64).clamp(0.1, 6.0).min((end - start) * 0.48) })
+    }).collect();
+    Plan { duration, segments, video_sound: p.source_audio_enabled(), sounds, captions, look, grade, adjustments, images, bars }
+}
+
+/// Splits pieces at slow-motion ranges. Inside a range the source runs at
+/// the range's rate, so everything after it in the same clip starts later
+/// in the source, as in the export (`slow::append`).
+fn with_slows(p: &Project, segments: Vec<Segment>) -> Vec<Segment> {
+    let min = 4.0 / p.fps.max(1.0);
+    let mut ranges: Vec<(f64, f64, f64)> = p.slows.iter()
+        .filter(|r| r.speed.is_finite() && (r.speed - 1.0).abs() > 0.005 && r.end - r.start >= min)
+        .map(|r| (r.start, r.end, r.speed.clamp(0.1, 4.0))).collect();
+    if ranges.is_empty() { return segments; }
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let order = p.paint_order();
+    let rate_at = |t: f64| ranges.iter().find(|r| t >= r.0 && t < r.1).map_or(1.0, |r| r.2);
+    // Extra source time (in timeline seconds) a slow range adds between a and b.
+    let shift = |a: f64, b: f64| ranges.iter().map(|r| (r.1.min(b) - r.0.max(a)).max(0.0) * (r.2 - 1.0)).sum::<f64>();
+    let mut out = Vec::new();
+    for seg in segments {
+        let clip_start = p.clip_at(seg.start + (seg.end - seg.start) * 0.5)
+            .and_then(|(i, _)| order.iter().find(|(j, _)| *j == i).map(|(_, at)| *at)).unwrap_or(seg.start);
+        let mut cuts = vec![seg.start, seg.end];
+        for r in &ranges { for t in [r.0, r.1] { if t > seg.start && t < seg.end { cuts.push(t); } } }
+        cuts.sort_by(f64::total_cmp);
+        for w in cuts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            if b - a < 1e-6 { continue; }
+            let rate = rate_at(a + (b - a) * 0.5);
+            let source = seg.source + (a - seg.start) * seg.speed + shift(clip_start, a) * seg.speed;
+            out.push(Segment { start: a, end: b, path: seg.path.clone(), source, speed: seg.speed * rate });
+        }
+    }
+    out
 }
