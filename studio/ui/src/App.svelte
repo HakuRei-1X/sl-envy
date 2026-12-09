@@ -1,0 +1,171 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { openProject, startupProject, type ProjectView } from './lib/api';
+  import Viewer from './lib/Viewer.svelte';
+  import Timeline from './lib/Timeline.svelte';
+  import Celine from './lib/Celine.svelte';
+  import { timecode } from './lib/time';
+
+  let project = $state<ProjectView | null>(null);
+  let playhead = $state(0);
+  let notice = $state<string | null>(null);
+  let showCeline = $state(true);
+  let page = $state('Edit');
+  const pages = ['Media', 'Edit', 'Lyrics', 'Look', 'Deliver'];
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function say(text: string) {
+    notice = text;
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => (notice = null), 4000);
+  }
+
+  async function open(path?: string) {
+    try {
+      const opened = await openProject(path);
+      if (opened) {
+        project = opened;
+        playhead = 0;
+      }
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
+  function pick(name: string) {
+    if (name === 'Edit') { page = name; return; }
+    say(`The ${name} page moves over in a later phase. Use the current editor for it for now.`);
+  }
+
+  function step(seconds: number) {
+    if (!project) return;
+    playhead = Math.min(project.duration, Math.max(0, playhead + seconds));
+  }
+
+  function key(event: KeyboardEvent) {
+    if ((event.target as HTMLElement).tagName === 'INPUT') return;
+    const frame = 1 / (project?.fps || 30);
+    if (event.ctrlKey && event.key.toLowerCase() === 'o') { event.preventDefault(); open(); }
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); step(event.shiftKey ? -1 : -frame); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); step(event.shiftKey ? 1 : frame); }
+    else if (event.key === 'Home') { playhead = 0; }
+    else if (event.key === 'End' && project) { playhead = project.duration; }
+  }
+
+  onMount(async () => {
+    try {
+      project = await startupProject();
+    } catch (error) {
+      say(String(error));
+    }
+  });
+
+  const kinds = { video: '#2a3340', audio: '#263a36', image: '#3a2640' } as const;
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="app">
+  <header class="top">
+    <button class="ib on">Media Pool</button>
+    <button class="ib" onclick={() => open()}>Open…</button>
+    <div class="title">{project?.name ?? 'Sl-Envy Studio'}</div>
+    <span class="badge" title="This is the new editor in progress. The current editor stays the default.">Preview build</span>
+    <button class="celine-toggle" class:on={showCeline} onclick={() => (showCeline = !showCeline)} aria-pressed={showCeline}>
+      <span aria-hidden="true"></span>Céline
+    </button>
+  </header>
+
+  <div class="upper">
+    <section class="pool" aria-label="Media pool">
+      <div class="bar"><span>Media</span><span>{project ? `${project.media.length} items` : ''}</span></div>
+      {#if project}
+        <div class="grid">
+          {#each project.media as item, i (i)}
+            <div class="thumb">
+              <div class="swatch" style:background={kinds[item.kind]} style:box-shadow={item.color ? `inset 0 -3px 0 ${item.color}` : 'none'}>
+                <span>{item.kind}</span>
+              </div>
+              <span class="name" title={item.name}>{item.name}</span>
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class="welcome">
+          <p>Open a project you saved in the current editor. Both editors use the same project files.</p>
+          <button class="primary" onclick={() => open()}>Open project…</button>
+        </div>
+      {/if}
+    </section>
+
+    <section class="monitor" aria-label="Viewer">
+      <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
+      <Viewer {project} {playhead} />
+      <div class="transport">
+        <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
+        <button class="play" aria-label="Play" disabled title="Playback with sound comes next; drag on the timeline to scrub">▶</button>
+        <button class="ib" aria-label="Forward one second" onclick={() => step(1)} disabled={!project}>⏭</button>
+      </div>
+    </section>
+
+    {#if showCeline}<Celine />{/if}
+  </div>
+
+  <section class="lower">
+    <div class="tools">
+      {#each ['Select', 'Blade', 'Snap', 'Beats', 'Impacts', 'Ramp'] as tool}
+        <button class="ib" class:on={tool === 'Select'} disabled={tool !== 'Select'} title={tool === 'Select' ? '' : 'Editing tools arrive in phase 3'}>{tool}</button>
+      {/each}
+      <span class="beats">{project?.beats.length ? `${project.beats.length} beats` : ''}</span>
+    </div>
+    <Timeline {project} bind:playhead />
+    <nav class="pages" aria-label="Pages">
+      {#each pages as name}
+        <button class:on={page === name} onclick={() => pick(name)}>{name}</button>
+      {/each}
+    </nav>
+  </section>
+
+  {#if notice}<div class="notice" role="status">{notice}</div>{/if}
+</div>
+
+<style>
+  .app { height: 100%; display: flex; flex-direction: column; }
+  .top { height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { margin-right: 6px; padding: 2px 8px; border-radius: 10px; background: #26262b; color: var(--muted); font-size: 11px; }
+  .celine-toggle { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--wine); background: transparent; color: #f2d6e0; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .celine-toggle.on { background: var(--wine-deep); }
+  .celine-toggle span { width: 8px; height: 8px; border-radius: 50%; background: var(--rose); }
+
+  .upper { height: 62%; min-height: 300px; display: flex; gap: 1px; background: var(--line); }
+  .bar { height: 34px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; border-bottom: 1px solid var(--hair); color: var(--muted); }
+  .bar strong { color: var(--text); font-weight: 600; }
+  .tc { color: var(--soft); }
+
+  .pool { width: 360px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; overflow-y: auto; align-content: start; }
+  .thumb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .swatch { aspect-ratio: 16 / 9; border-radius: 4px; display: flex; align-items: flex-end; padding: 4px 6px; }
+  .swatch span { font-size: 10px; color: rgba(255, 255, 255, .45); text-transform: uppercase; letter-spacing: .06em; }
+  .name { font-size: 11px; color: #bdbac0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .welcome { padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; color: var(--muted); line-height: 1.5; }
+  .welcome p { margin: 0; }
+  .primary { align-self: flex-start; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--wine); color: #fff; font-weight: 600; }
+
+  .monitor { flex: 1; min-width: 0; background: var(--panel); display: flex; flex-direction: column; }
+  .transport { height: 52px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; border-top: 1px solid var(--hair); }
+  .transport .ib { width: 36px; height: 32px; padding: 0; font-size: 14px; color: var(--soft); }
+  .play { width: 44px; height: 32px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-size: 14px; }
+
+  .lower { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); }
+  .tools { height: 38px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--hair); }
+  .tools .ib { color: var(--soft); }
+  .beats { margin-left: auto; color: var(--muted); }
+  .pages { height: 44px; flex: none; display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--panel-2); border-top: 1px solid var(--line); }
+  .pages button { height: 36px; min-width: 88px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); }
+  .pages button.on { border-bottom-color: var(--rose); color: #fff; }
+  .pages button:hover { color: var(--text); }
+
+  .notice { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); max-width: 520px; padding: 10px 14px; border-radius: 10px; background: rgba(30, 26, 32, .82); border: 1px solid rgba(255, 255, 255, .14); backdrop-filter: blur(18px); box-shadow: 0 8px 30px rgba(0, 0, 0, .4); }
+</style>

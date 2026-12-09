@@ -6,6 +6,8 @@ description = "Sl-Envy native Windows editor foundation, using Rust UI and FFmpe
 
 [workspace]
 members = ["engine"]
+# The Tauri front end builds on its own until it reaches parity.
+exclude = ["studio"]
 
 [dependencies]
 sl-envy-engine = { path = "engine" }

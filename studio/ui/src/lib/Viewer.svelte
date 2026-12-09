@@ -1,0 +1,92 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { frameUrl, inTauri, onFrame, requestFrame, type ProjectView } from './api';
+
+  let { project, playhead }: { project: ProjectView | null; playhead: number } = $props();
+
+  let boxWidth = $state(0);
+  let boxHeight = $state(0);
+  let canvas: HTMLCanvasElement | undefined = $state();
+  let renderMs = $state<number | null>(null);
+  let error = $state<string | null>(null);
+  let waiting = $state(false);
+
+  const aspect = $derived(project && project.width > 0 && project.height > 0 ? project.width / project.height : 16 / 9);
+  const fit = $derived.by(() => {
+    const w = Math.max(0, boxWidth - 24);
+    const h = Math.max(0, boxHeight - 24);
+    return w / h > aspect ? { w: h * aspect, h } : { w, h: w / aspect };
+  });
+
+  // Ask for a new picture whenever the time, the project or the viewer size changes.
+  $effect(() => {
+    if (!project || fit.w < 8) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    waiting = true;
+    requestFrame(playhead, fit.w * dpr, fit.h * dpr);
+  });
+
+  function draw(image: CanvasImageSource | null, at: number) {
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(fit.w * dpr);
+    canvas.height = Math.round(fit.h * dpr);
+    const g = canvas.getContext('2d')!;
+    if (image) {
+      g.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return;
+    }
+    // Demo picture for checking the layout in a browser.
+    const grad = g.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, '#2d1b24');
+    grad.addColorStop(1, '#1a1016');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    const line = project?.lyrics.find((l) => at >= l.start && at < l.end);
+    if (line) {
+      g.fillStyle = '#fff';
+      g.font = `800 ${Math.round(canvas.height * 0.075)}px 'Segoe UI', sans-serif`;
+      g.textAlign = 'center';
+      g.fillText(line.name, canvas.width / 2, canvas.height * 0.82);
+    }
+  }
+
+  onMount(() => {
+    let latest = 0;
+    const stop = onFrame((event) => {
+      if (event.id < latest) return;
+      latest = event.id;
+      waiting = false;
+      renderMs = event.ms;
+      error = event.error;
+      if (event.error) return;
+      if (!inTauri) { draw(null, event.at); return; }
+      const image = new Image();
+      image.onload = () => { if (event.id === latest) draw(image, event.at); };
+      image.src = frameUrl(event.id);
+    });
+    return () => { stop.then((f) => f()); };
+  });
+</script>
+
+<div class="viewer" bind:clientWidth={boxWidth} bind:clientHeight={boxHeight}>
+  {#if project}
+    <div class="frame" style:width="{fit.w}px" style:height="{fit.h}px">
+      <canvas bind:this={canvas} aria-label="Program monitor"></canvas>
+      {#if error}<p class="error">{error}</p>{/if}
+    </div>
+    <span class="stat mono" class:busy={waiting}>{renderMs === null ? 'Rendering…' : `${renderMs} ms`}</span>
+  {:else}
+    <p class="empty">Open a project to see it here.</p>
+  {/if}
+</div>
+
+<style>
+  .viewer { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; background: #121214; }
+  .frame { position: relative; background: #000; border-radius: 2px; overflow: hidden; box-shadow: 0 0 0 1px #0c0c0d; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .error { position: absolute; inset: auto 8px 8px; margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(40, 10, 18, .9); color: #f6c9d6; white-space: pre-wrap; max-height: 50%; overflow: auto; user-select: text; }
+  .empty { color: var(--muted); }
+  .stat { position: absolute; right: 10px; bottom: 6px; font-size: 10px; color: #6f6c73; }
+  .stat.busy { color: var(--rose); }
+</style>

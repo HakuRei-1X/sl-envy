@@ -11,6 +11,7 @@ pub mod keyframe;
 pub mod legacy;
 pub mod media;
 pub mod model;
+pub mod preview;
 #[cfg(windows)]
 pub mod process_job;
 pub mod render;
