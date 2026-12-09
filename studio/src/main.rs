@@ -5,6 +5,7 @@ mod celine;
 mod deliver;
 mod edit;
 mod frames;
+mod library;
 mod player;
 mod view;
 
@@ -58,7 +59,8 @@ fn open_project(app: State<'_, App>, path: Option<String>) -> Result<Option<Upda
             None => return Ok(None),
         },
     };
-    let session = Session::open(path)?;
+    let session = Session::open(path.clone())?;
+    library::remember(&path, &session.project.name);
     let opened = update(&session);
     app.player.pause();
     app.player.set_project(&session.project);
@@ -86,7 +88,9 @@ async fn import_media(app: State<'_, App>, at: f64) -> Result<Option<serde_json:
     use sl_envy_engine::import;
     if app.session.lock().unwrap().is_none() { return Err("Open or start a project first.".into()); }
     let all: Vec<&str> = [import::VIDEO, import::AUDIO, import::IMAGE].concat();
-    let Some(paths) = rfd::AsyncFileDialog::new().add_filter("Media", &all).add_filter("Video", import::VIDEO)
+    let mut dialog = rfd::AsyncFileDialog::new();
+    if let Some(medal) = library::medal_folder() { dialog = dialog.set_directory(medal); }
+    let Some(paths) = dialog.add_filter("Media", &all).add_filter("Video", import::VIDEO)
         .add_filter("Audio", import::AUDIO).add_filter("Pictures", import::IMAGE).pick_files().await else { return Ok(None) };
     let paths: Vec<PathBuf> = paths.into_iter().map(|f| f.path().to_path_buf()).collect();
     let (items, errors) = tauri::async_runtime::spawn_blocking(move || import::prepare(&paths, at)).await.map_err(|e| e.to_string())?;
@@ -97,6 +101,115 @@ async fn import_media(app: State<'_, App>, at: f64) -> Result<Option<serde_json:
         app.frames.set_project(session.project.clone());
         Ok(Some(serde_json::json!({ "update": update(session), "added": added, "errors": errors })))
     })
+}
+
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 3 <= bytes.len() {
+            out.push(u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).ok()?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+#[tauri::command]
+fn places() -> library::Places { library::places() }
+
+/// Bookmarks a folder: the one given, or one picked in a dialog.
+#[tauri::command]
+fn add_bookmark(path: Option<String>) -> Result<Option<library::Places>, String> {
+    let path = match path { Some(p) => PathBuf::from(p), None => match rfd::FileDialog::new().set_title("Bookmark a folder").pick_folder() { Some(p) => p, None => return Ok(None) } };
+    library::add_bookmark(&path).map(Some)
+}
+
+#[tauri::command]
+fn remove_bookmark(path: String) -> Result<library::Places, String> { library::remove_bookmark(&path) }
+
+#[tauri::command]
+fn choose_medal_folder() -> Result<Option<library::Places>, String> {
+    let mut dialog = rfd::FileDialog::new().set_title("Folder where Medal saves your clips");
+    if let Some(medal) = library::medal_folder() { dialog = dialog.set_directory(medal); }
+    let Some(path) = dialog.pick_folder() else { return Ok(None) };
+    library::set_medal_folder(&path)?;
+    Ok(Some(library::places()))
+}
+
+#[tauri::command]
+async fn list_folder(path: String) -> Result<Vec<library::Clip>, String> {
+    tauri::async_runtime::spawn_blocking(move || library::list(std::path::Path::new(&path))).await.map_err(|e| e.to_string())
+}
+
+/// Adds files picked in the library (sounds and pictures at the playhead).
+#[tauri::command]
+async fn import_paths(app: State<'_, App>, paths: Vec<String>, at: f64) -> Result<serde_json::Value, String> {
+    use sl_envy_engine::import;
+    if app.session.lock().unwrap().is_none() { *app.session.lock().unwrap() = Some(Session::new_project()); }
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    let (items, errors) = tauri::async_runtime::spawn_blocking(move || import::prepare(&paths, at)).await.map_err(|e| e.to_string())?;
+    with_session(&app, |session| {
+        let added = session.import(items);
+        app.player.pause();
+        app.player.set_project(&session.project);
+        app.frames.set_project(session.project.clone());
+        Ok(serde_json::json!({ "update": update(session), "added": added, "errors": errors }))
+    })
+}
+
+/// Replaces the captions with an .srt file, as one undoable step.
+#[tauri::command]
+fn import_srt(app: State<'_, App>) -> Result<Option<Update>, String> {
+    let Some(path) = rfd::FileDialog::new().add_filter("Subtitles", &["srt"]).pick_file() else { return Ok(None) };
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let lines = sl_envy_engine::srt::parse_srt(&text);
+    if lines.is_empty() { return Err("That file has no captions in it.".into()); }
+    with_session(&app, |session| {
+        let mut project = session.project.clone();
+        project.lyrics = lines;
+        session.adopt(project);
+        app.frames.set_project(session.project.clone());
+        app.player.set_project(&session.project);
+        Ok(Some(update(session)))
+    })
+}
+
+/// Writes the captions to an .srt file.
+#[tauri::command]
+fn export_srt(app: State<'_, App>) -> Result<Option<String>, String> {
+    let (name, text) = with_session(&app, |s| Ok((s.project.name.clone(), sl_envy_engine::srt::to_srt(&s.project.lyrics))))?;
+    let Some(path) = rfd::FileDialog::new().add_filter("Subtitles", &["srt"]).set_file_name(format!("{name}.srt")).save_file() else { return Ok(None) };
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
+}
+
+#[tauri::command]
+fn recent_projects() -> Vec<library::Recent> { library::recent() }
+
+#[tauri::command]
+fn autosaves() -> Vec<library::Draft> { library::autosaves() }
+
+/// Reopens an autosaved draft as an unsaved project; later autosaves keep
+/// writing to the same draft.
+#[tauri::command]
+fn open_autosave(app: State<'_, App>, path: String) -> Result<Update, String> {
+    let draft = PathBuf::from(&path);
+    let mut session = Session::open(draft.clone())?;
+    session.path = None;
+    let project = session.project.clone();
+    session.history.recovered(&project);
+    session.history.draft = Some(draft);
+    let opened = update(&session);
+    app.player.pause();
+    app.player.set_project(&session.project);
+    app.frames.set_project(session.project.clone());
+    *app.session.lock().unwrap() = Some(session);
+    Ok(opened)
 }
 
 /// The project named on the command line, if any (double-clicked .json files).
@@ -288,6 +401,7 @@ fn save(app: State<'_, App>, save_as: bool) -> Result<Option<Update>, String> {
     } else { None };
     with_session(&app, |session| {
         session.save(target)?;
+        if let Some(path) = &session.path { library::remember(path, &session.project.name); }
         Ok(Some(update(session)))
     })
 }
@@ -304,22 +418,40 @@ fn main() {
                 drafts: celine::Drafts::default(),
                 deliver: deliver::Deliver::default(),
             });
+            // Autosave: drafts go to the shared Recovery folder on Classic's interval.
+            sl_envy_engine::storage::set_autosave_seconds(library::autosave_seconds());
+            let saver = tauri_app.handle().clone();
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                if let Some(session) = saver.state::<App>().session.lock().unwrap().as_mut() { let _ = session.history.sync(false); }
+            });
             Ok(())
         })
-        .register_uri_scheme_protocol("slenvy", |ctx, request| {
-            let app = ctx.app_handle().state::<App>();
-            let frame = (request.uri().path() == "/frame").then(|| app.frames.latest()).flatten();
-            match frame {
-                Some(jpeg) => http::Response::builder()
-                    .header("Content-Type", "image/jpeg")
-                    .header("Cache-Control", "no-store")
-                    .header("Access-Control-Allow-Origin", "*")
-                    .body(jpeg.to_vec())
-                    .unwrap(),
-                None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
+        .register_asynchronous_uri_scheme_protocol("slenvy", |ctx, request, responder| {
+            let ok = |mime: &str, body: Vec<u8>, cache: &str| http::Response::builder()
+                .header("Content-Type", mime).header("Cache-Control", cache)
+                .header("Access-Control-Allow-Origin", "*").body(body).unwrap();
+            let missing = || http::Response::builder().status(404).body(Vec::new()).unwrap();
+            match request.uri().path() {
+                "/frame" => {
+                    let app = ctx.app_handle().state::<App>();
+                    responder.respond(match app.frames.latest() { Some(jpeg) => ok("image/jpeg", jpeg.to_vec(), "no-store"), None => missing() });
+                }
+                "/thumb" => {
+                    let query = request.uri().query().unwrap_or("").to_string();
+                    std::thread::spawn(move || {
+                        let path = query.split('&').find_map(|kv| kv.strip_prefix("path="))
+                            .and_then(|v| percent_decode(v));
+                        responder.respond(match path.map(|p| library::thumbnail(std::path::Path::new(&p))) {
+                            Some(Ok(jpeg)) => ok("image/jpeg", jpeg, "max-age=86400"),
+                            _ => missing(),
+                        });
+                    });
+                }
+                _ => responder.respond(missing()),
             }
         })
-        .invoke_handler(tauri::generate_handler![ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
+        .invoke_handler(tauri::generate_handler![import_srt, export_srt, places, add_bookmark, remove_bookmark, choose_medal_folder, list_folder, import_paths, recent_projects, autosaves, open_autosave, ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

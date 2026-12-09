@@ -1,6 +1,6 @@
 [package]
 name = "sl-envy-studio"
-version = "0.9.7"
+version = "0.9.8"
 edition = "2021"
 description = "Sl-Envy Studio: the Tauri front end on the Sl-Envy engine (preview, not the default yet)"
 

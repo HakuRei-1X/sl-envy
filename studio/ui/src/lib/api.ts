@@ -379,3 +379,91 @@ export async function windowAction(action: 'minimize' | 'maximize' | 'close') {
   else if (action === 'maximize') await w.toggleMaximize();
   else await w.close();
 }
+
+// ---- Library: Medal clips, bookmarked folders, recent projects, autosaves ----
+export interface Bookmark { name: string; path: string }
+export interface Places { medal: string | null; bookmarks: Bookmark[] }
+export interface LibraryClip { path: string; name: string; game: string; kind: 'video' | 'audio' | 'image'; bytes: number; modified: number }
+export interface RecentProject { name: string; path: string }
+export interface Draft { path: string; name: string; modified: number }
+
+const demoPlaces: Places = { medal: 'C:\\Users\\You\\Videos\\Medal\\Clips', bookmarks: [{ name: 'Edits', path: 'D:\\Edits' }] };
+export async function places(): Promise<Places> {
+  if (!inTauri) return structuredClone(demoPlaces);
+  return invoke<Places>('places');
+}
+export async function addBookmark(path?: string): Promise<Places | null> {
+  if (!inTauri) { demoPlaces.bookmarks.push({ name: 'Music', path: 'D:\\Music' }); return structuredClone(demoPlaces); }
+  return invoke<Places | null>('add_bookmark', { path: path ?? null });
+}
+export async function removeBookmark(path: string): Promise<Places> {
+  if (!inTauri) { demoPlaces.bookmarks = demoPlaces.bookmarks.filter((b) => b.path !== path); return structuredClone(demoPlaces); }
+  return invoke<Places>('remove_bookmark', { path });
+}
+export async function chooseMedalFolder(): Promise<Places | null> {
+  if (!inTauri) return structuredClone(demoPlaces);
+  return invoke<Places | null>('choose_medal_folder');
+}
+export async function listFolder(path: string): Promise<LibraryClip[]> {
+  if (!inTauri) {
+    const now = Date.now() / 1000;
+    const games = ['VALORANT', 'VALORANT', 'Counter-Strike 2', 'Fortnite', 'VALORANT', 'Counter-Strike 2'];
+    return Array.from({ length: 14 }, (_, i) => ({ path: `${path}\\clip${i}.mp4`, name: `${games[i % 6]} ${new Date((now - i * 5400) * 1000).toLocaleDateString()} ${i + 1}`,
+      game: path.includes('Medal') ? games[i % 6] : '', kind: 'video' as const, bytes: 4e7 + i * 1e6, modified: now - i * 5400 }));
+  }
+  return invoke<LibraryClip[]>('list_folder', { path });
+}
+export function thumbUrl(path: string): string {
+  if (!inTauri) return '';
+  const windows = navigator.userAgent.includes('Windows');
+  return (windows ? 'http://slenvy.localhost/thumb' : 'slenvy://localhost/thumb') + '?path=' + encodeURIComponent(path);
+}
+export async function importPaths(paths: string[], at: number): Promise<{ update: Update; added: number; errors: string[] }> {
+  if (!inTauri) {
+    if (!demo.project) demo.open();
+    const p = demo.project!;
+    for (const path of paths) {
+      const name = path.split('\\').pop()!;
+      const start = p.clips.length ? p.clips[p.clips.length - 1].end : 0;
+      p.clips.push({ id: { kind: 'clip', index: p.clips.length }, name, start, end: start + 8, track: 0 });
+      p.media.push({ name, kind: 'video', color: null });
+      p.duration = Math.max(p.duration, start + 8);
+    }
+    return { update: demo.update(), added: paths.length, errors: [] };
+  }
+  return invoke('import_paths', { paths, at });
+}
+export async function recentProjects(): Promise<RecentProject[]> {
+  if (!inTauri) return [{ name: 'Nightfall Edit', path: 'D:\\Edits\\nightfall.json' }, { name: 'Ace montage', path: 'D:\\Edits\\ace.json' }];
+  return invoke<RecentProject[]>('recent_projects');
+}
+export async function autosaves(): Promise<Draft[]> {
+  if (!inTauri) return [{ path: 'Edit-1.json', name: 'Nightfall Edit', modified: Date.now() / 1000 - 600 }];
+  return invoke<Draft[]>('autosaves');
+}
+export async function openAutosave(path: string): Promise<Update> {
+  if (!inTauri) return demo.open();
+  return invoke<Update>('open_autosave', { path });
+}
+export function ago(seconds: number): string {
+  const d = Date.now() / 1000 - seconds;
+  if (d < 90) return 'just now';
+  if (d < 3600) return `${Math.round(d / 60)} min ago`;
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`;
+  if (d < 86400 * 7) return `${Math.round(d / 86400)} d ago`;
+  return new Date(seconds * 1000).toLocaleDateString();
+}
+export async function importSrt(): Promise<Update | null> {
+  if (!inTauri) return demo.update();
+  return invoke<Update | null>('import_srt');
+}
+export async function exportSrt(): Promise<string | null> {
+  if (!inTauri) return 'Nightfall Edit.srt';
+  return invoke<string | null>('export_srt');
+}
+/** Files dropped onto the window. */
+export async function onDropFiles(f: (paths: string[]) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+  return getCurrentWebview().onDragDropEvent((e) => { if (e.payload.type === 'drop' && e.payload.paths.length) f(e.payload.paths); });
+}

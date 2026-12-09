@@ -1,5 +1,8 @@
 <script lang="ts">
   import Splash from './lib/Splash.svelte';
+  import Library from './lib/Library.svelte';
+  import FileMenu from './lib/FileMenu.svelte';
+  import { onDropFiles, importSrt, exportSrt, importPaths, openAutosave, recentProjects, autosaves as listAutosaves, ago, type RecentProject, type Draft } from './lib/api';
   let splash = $state(true);
   import { onMount } from 'svelte';
   import { windowAction, edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
@@ -78,6 +81,42 @@
     }
   }
 
+  async function addPaths(paths: string[]) {
+    try {
+      const result = await importPaths(paths, playhead);
+      current = result.update;
+      if (result.errors.length) say(`Couldn't add ${result.errors.join('; ')}`);
+      else say(`Added ${result.added} clip${result.added === 1 ? '' : 's'} to the timeline`);
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
+  async function srt(out: boolean) {
+    try {
+      if (out) { const path = await exportSrt(); if (path) say(`Saved lyrics to ${path}`); }
+      else { const next = await importSrt(); if (next) { current = next; refresh++; say('Lyrics imported. Undo brings the old ones back.'); } }
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
+  async function restore(path: string) {
+    try {
+      await stop();
+      current = await openAutosave(path);
+      playhead = 0;
+      selected = null;
+      say('Autosave reopened. Save it to keep it as a project.');
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
+  let recent = $state<RecentProject[]>([]);
+  let drafts = $state<Draft[]>([]);
+  $effect(() => { if (!project) { void recentProjects().then((r) => (recent = r)); void listAutosaves().then((d) => (drafts = d)); } });
+
   async function open(path?: string) {
     try {
       await stop();
@@ -140,6 +179,7 @@
       return;
     }
     if (event.ctrlKey && k === 'o') { event.preventDefault(); open(); }
+    else if (event.ctrlKey && k === 'n') { event.preventDefault(); fresh(); }
     else if (event.ctrlKey && k === 'i') { event.preventDefault(); addMedia(); }
     else if (event.ctrlKey && k === 's') { event.preventDefault(); save(event.shiftKey); }
     else if (event.ctrlKey && (k === 'y' || (k === 'z' && event.shiftKey))) { event.preventDefault(); change({ op: 'redo' }); }
@@ -157,6 +197,10 @@
   }
 
   onMount(async () => {
+    onDropFiles((paths) => {
+      const projects = paths.filter((p) => p.toLowerCase().endsWith('.json'));
+      if (projects.length) open(projects[0]); else addPaths(paths);
+    });
     onFrame((e) => { if (playing && !e.error) playhead = e.at; });
     onStopped((e) => {
       playing = false;
@@ -201,15 +245,14 @@
 {#if splash}<Splash ondone={() => (splash = false)} />{/if}
 <div class="app">
   <header class="top glass" data-tauri-drag-region>
-    <button class="ib" onclick={fresh}>New</button>
-    <button class="ib" onclick={() => open()}>Open…</button>
+    <FileMenu canSave={!!project} onsrt={srt} onnew={fresh} onopen={() => open()} onopenpath={(p) => open(p)} onautosave={restore} onsave={save} onimport={addMedia} onlibrary={() => pick('Media')} />
     <button class="ib" onclick={addMedia}>Import…</button>
     <button class="ib" onclick={() => save()} disabled={!project}>Save</button>
     <button class="ib" aria-label="Undo" title="Undo (Ctrl+Z)" onclick={() => change({ op: 'undo' })} disabled={!current?.can_undo}>↶</button>
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.7</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.8</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -230,7 +273,10 @@
     {:else if page === 'Deliver' && project}
     <Deliver {project} />
     {:else}
-    <section class="pool glass enter" class:wide={page === 'Media'} aria-label="Media pool">
+    {#if page === 'Media'}
+    <Library onimport={addPaths} />
+    {:else}
+    <section class="pool glass enter" aria-label="Media pool">
       <div class="bar"><span>Media</span><span class="poolbar">{project ? `${project.media.length} items` : ''}{#if project}<button class="ib" onclick={addMedia} title="Import videos, sounds or pictures (Ctrl+I)">+ Import</button>{/if}</span></div>
       {#if project && !project.media.length}
         <div class="welcome">
@@ -255,9 +301,18 @@
             <button class="primary" onclick={fresh}>New project</button>
             <button class="secondary" onclick={() => open()}>Open project…</button>
           </div>
+          {#if recent.length}
+            <p class="list-head">Recent projects</p>
+            {#each recent.slice(0, 5) as r (r.path)}<button class="row" title={r.path} onclick={() => open(r.path)}>{r.name || r.path}</button>{/each}
+          {/if}
+          {#if drafts.length}
+            <p class="list-head">Autosaves</p>
+            {#each drafts.slice(0, 4) as d (d.path)}<button class="row" title={d.path} onclick={() => restore(d.path)}>{d.name}<span>{ago(d.modified)}</span></button>{/each}
+          {/if}
         </div>
       {/if}
     </section>
+    {/if}
     {/if}
 
     <section class="monitor glass" aria-label="Viewer">
@@ -300,6 +355,10 @@
 </div>
 
 <style>
+  .list-head { margin: 10px 0 0; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .row { display: flex; align-items: center; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, .04); color: var(--soft); text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .row:hover { background: rgba(255, 255, 255, .09); color: #fff; }
+  .row span { margin-left: auto; padding-left: 10px; color: var(--muted); font-size: 11px; }
   .win { display: flex; align-self: stretch; margin: -1px -10px -1px 8px; }
   .win button { width: 46px; border: 0; background: transparent; color: #b5b2b8; display: grid; place-items: center; }
   .win button:hover { background: rgba(255, 255, 255, .08); color: #fff; }
@@ -323,8 +382,6 @@
   .bar strong { color: var(--text); font-weight: 600; }
   .tc { color: var(--soft); }
 
-  .pool.wide { width: 620px; }
-  .pool.wide .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .pool { width: 360px; flex: none; transition: width .3s cubic-bezier(.2,.8,.2,1); display: flex; flex-direction: column; min-height: 0; }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; overflow-y: auto; align-content: start; }
   .thumb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
