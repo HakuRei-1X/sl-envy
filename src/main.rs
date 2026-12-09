@@ -373,6 +373,7 @@ impl NativeEditor {
         self.audio_lane_height = p.audio_lane_height;
         self.hardware_export = p.hardware_export;
         storage::set_autosave_seconds(p.autosave_seconds);
+        assistant::set_backend(p.ai_backend());
         let _ = self.lyrics_tool.configure(&p.speech_options());
         if startup {
             self.inspector = PAGES.get(p.start_page).map_or(Inspector::Edit, |(page, _)| *page);

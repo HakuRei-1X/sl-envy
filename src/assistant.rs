@@ -921,20 +921,110 @@ fn generate<T: serde::de::DeserializeOwned>(
     run_prompt(&prompt, dir, schema, temperature)
 }
 
+/// Which AI answers Envy's requests: the bundled model, the user's own GGUF
+/// model run by the bundled runtime, or the user's own OpenAI-compatible
+/// server (Ollama, LM Studio, llama-server, or a hosted API).
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct AiBackend {
+    pub kind: u8,
+    pub model_path: String,
+    pub url: String,
+    pub model: String,
+    pub key: String,
+}
+
+static BACKEND: std::sync::Mutex<Option<AiBackend>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_backend(backend: AiBackend) {
+    if let Ok(mut slot) = BACKEND.lock() { *slot = Some(backend); }
+}
+
+fn backend() -> AiBackend {
+    BACKEND.lock().ok().and_then(|slot| slot.clone()).unwrap_or_default()
+}
+
+/// Splits a ChatML prompt back into chat messages for a server.
+fn chat_messages(text: &str) -> Vec<serde_json::Value> {
+    text.split("<|im_start|>").filter_map(|turn| {
+        let (role, body) = turn.split_once('\n')?;
+        let body = body.split("<|im_end|>").next().unwrap_or("").trim();
+        (matches!(role.trim(), "system" | "user" | "assistant") && !body.is_empty())
+            .then(|| serde_json::json!({"role": role.trim(), "content": body}))
+    }).collect()
+}
+
+fn server_prompt<T: serde::de::DeserializeOwned>(text: &str, ai: &AiBackend, schema: &str, temperature: &str) -> Result<T, String> {
+    let base = ai.url.trim().trim_end_matches('/');
+    if base.is_empty() { return Err("Set your AI server address in Preferences > AI assistant.".into()); }
+    let url = if base.ends_with("/chat/completions") { base.to_owned() } else { format!("{base}/chat/completions") };
+    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut headers = String::from("Content-Type: application/json\n");
+    if !ai.key.trim().is_empty() { headers.push_str(&format!("Authorization: Bearer {}\n", ai.key.trim())); }
+    fs::write(tmp.path().join("headers.txt"), headers).map_err(|e| e.to_string())?;
+    let mut messages = chat_messages(text);
+    if let Some(system) = messages.first_mut().filter(|m| m["role"] == "system") {
+        let content = format!("{} Reply with only a JSON object matching this schema: {schema}", system["content"].as_str().unwrap_or(""));
+        system["content"] = content.into();
+    }
+    let schema_value: Option<serde_json::Value> = serde_json::from_str(schema).ok();
+    let ask = |structured: bool| -> Result<String, String> {
+        let mut body = serde_json::json!({
+            "model": if ai.model.trim().is_empty() { "default" } else { ai.model.trim() },
+            "messages": messages,
+            "temperature": temperature.parse::<f64>().unwrap_or(0.0),
+            "stream": false,
+        });
+        if let (true, Some(schema)) = (structured, &schema_value) {
+            body["response_format"] = serde_json::json!({"type": "json_schema",
+                "json_schema": {"name": "envy_reply", "schema": schema}});
+        }
+        let request = tmp.path().join("request.json");
+        fs::write(&request, body.to_string()).map_err(|e| e.to_string())?;
+        let out = crate::media::background_command("curl.exe")
+            .args(["-sS", "--max-time", "240", "--fail-with-body", "-H"])
+            .arg(format!("@{}", tmp.path().join("headers.txt").display()))
+            .arg("--data-binary").arg(format!("@{}", request.display()))
+            .arg(&url)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Could not reach your AI server: {e}"))?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !out.status.success() {
+            let detail = if text.trim().is_empty() { String::from_utf8_lossy(&out.stderr).into_owned() } else { text };
+            return Err(format!("Your AI server returned an error: {}", detail.trim().chars().take(300).collect::<String>()));
+        }
+        let reply: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|_| "Your AI server sent a reply that is not OpenAI-compatible.".to_string())?;
+        reply["choices"][0]["message"]["content"].as_str().map(str::to_owned)
+            .ok_or_else(|| "Your AI server sent an empty reply.".to_string())
+    };
+    // Some servers don't support structured output; ask again without it.
+    let content = ask(true).or_else(|_| ask(false))?;
+    let start = content.find('{').ok_or("Your AI did not return the expected JSON.")?;
+    T::deserialize(&mut serde_json::Deserializer::from_str(&content[start..]))
+        .map_err(|e| format!("Your AI returned an unreadable reply: {e}"))
+}
+
 fn run_prompt<T: serde::de::DeserializeOwned>(
     text: &str,
     dir: &std::path::Path,
     schema: &str,
     temperature: &str,
 ) -> Result<T, String> {
+    let ai = backend();
+    if ai.kind == 2 { return server_prompt(text, &ai, schema, temperature); }
+    let model_file = if ai.kind == 1 && !ai.model_path.trim().is_empty() {
+        let path = std::path::PathBuf::from(ai.model_path.trim());
+        if !path.is_file() { return Err(format!("Your model file was not found: {}", path.display())); }
+        path
+    } else { dir.join("model.gguf") };
     let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let prompt = tmp.path().join("request.txt");
     fs::write(&prompt, text).map_err(|e| e.to_string())?;
     let out = crate::media::background_command(dir.join("llama-completion.exe"))
         .current_dir(&dir)
+        .arg("-m").arg(&model_file)
         .args([
-            "-m",
-            "model.gguf",
             "-no-cnv",
             "--no-display-prompt",
             "-c",
@@ -1769,6 +1859,13 @@ mod tests {
         assert!(draft.preview(&locked).is_err());
     }
 
+    #[test]
+    fn chatml_prompt_becomes_server_messages() {
+        let m = chat_messages("<|im_start|>system\nBe brief<|im_end|>\n<|im_start|>user\nTrim clip<|im_end|>\n<|im_start|>assistant\n");
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0]["role"], "system");
+        assert_eq!(m[1]["content"], "Trim clip");
+    }
     #[test]
     #[ignore = "requires packaged offline runtime"]
     fn local_model_branded_chat_and_edit() {

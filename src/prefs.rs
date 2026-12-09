@@ -46,6 +46,12 @@ pub struct Prefs {
     pub word_alignment: bool,
     // Export
     pub hardware_export: bool,
+    // AI assistant: 0 built-in, 1 own model file, 2 own server
+    pub ai_provider: u8,
+    pub ai_model_path: String,
+    pub ai_url: String,
+    pub ai_model: String,
+    pub ai_key: String,
 }
 
 impl Default for Prefs {
@@ -57,6 +63,8 @@ impl Default for Prefs {
             autosave_seconds: 60,
             whisper_model: String::new(), language: "auto".into(), caption_mode: "impact".into(),
             lead_in: 0.08, word_alignment: true, hardware_export: true,
+            ai_provider: 0, ai_model_path: String::new(), ai_url: "http://localhost:11434/v1".into(),
+            ai_model: String::new(), ai_key: String::new(),
         }
     }
 }
@@ -79,6 +87,11 @@ impl Prefs {
 
     pub fn accent_color(&self) -> Color32 { ACCENTS.get(self.accent).map_or(ACCENTS[0].1, |(_, c)| *c) }
 
+    pub fn ai_backend(&self) -> crate::assistant::AiBackend {
+        crate::assistant::AiBackend { kind: self.ai_provider.min(2), model_path: self.ai_model_path.clone(),
+            url: self.ai_url.clone(), model: self.ai_model.clone(), key: self.ai_key.clone() }
+    }
+
     pub fn speech_options(&self) -> crate::transcribe::SpeechOptions {
         crate::transcribe::SpeechOptions {
             model: (!self.whisper_model.is_empty()).then(|| self.whisper_model.clone()),
@@ -92,7 +105,7 @@ impl Prefs {
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
-enum Section { #[default] Interface, Playback, Timeline, Lyrics, Export }
+enum Section { #[default] Interface, Playback, Timeline, Lyrics, Ai, Export }
 
 #[derive(Default)]
 pub struct PrefsWindow {
@@ -114,7 +127,7 @@ impl PrefsWindow {
                     ui.vertical(|ui| {
                         ui.set_width(130.0);
                         for (section, label) in [(Section::Interface, "Interface"), (Section::Playback, "Playback"),
-                            (Section::Timeline, "Timeline"), (Section::Lyrics, "Lyrics"), (Section::Export, "Saving & export")] {
+                            (Section::Timeline, "Timeline"), (Section::Lyrics, "Lyrics"), (Section::Ai, "AI assistant"), (Section::Export, "Saving & export")] {
                             if ui.add_sized([130.0, 26.0], egui::Button::selectable(self.section == section, label)).clicked() {
                                 self.section = section;
                             }
@@ -219,6 +232,49 @@ impl PrefsWindow {
                 row(ui, "Timing");
                 ui.checkbox(&mut p.word_alignment, "Word-level alignment");
                 ui.end_row();
+            }
+            Section::Ai => {
+                const PROVIDERS: [&str; 3] = ["Built-in Envy AI", "My own model file", "My own AI server"];
+                row(ui, "Envy uses");
+                egui::ComboBox::from_id_salt("pref_ai").width(220.0).selected_text(PROVIDERS[p.ai_provider.min(2) as usize])
+                    .show_ui(ui, |ui| for (i, name) in PROVIDERS.iter().enumerate() { ui.selectable_value(&mut p.ai_provider, i as u8, *name); });
+                ui.end_row();
+                match p.ai_provider {
+                    1 => {
+                        row(ui, "Model (.gguf)");
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut p.ai_model_path).desired_width(250.0).hint_text("C:\\Models\\my-model.gguf"));
+                            if ui.button("Browse…").clicked() {
+                                if let Some(path) = rfd::FileDialog::new().add_filter("GGUF model", &["gguf"]).pick_file() {
+                                    p.ai_model_path = path.display().to_string();
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        row(ui, "");
+                        ui.label(RichText::new("Any GGUF chat model runs offline with Envy's built-in runtime.").size(11.0).color(crate::TEXT_DIM));
+                        ui.end_row();
+                    }
+                    2 => {
+                        row(ui, "Server address");
+                        ui.add(egui::TextEdit::singleline(&mut p.ai_url).desired_width(250.0).hint_text("http://localhost:11434/v1"));
+                        ui.end_row();
+                        row(ui, "Model name");
+                        ui.add(egui::TextEdit::singleline(&mut p.ai_model).desired_width(250.0).hint_text("llama3.1, qwen2.5…"));
+                        ui.end_row();
+                        row(ui, "API key");
+                        ui.add(egui::TextEdit::singleline(&mut p.ai_key).password(true).desired_width(250.0).hint_text("Leave empty for local servers"));
+                        ui.end_row();
+                        row(ui, "");
+                        ui.label(RichText::new("Works with Ollama, LM Studio, llama-server or any OpenAI-compatible API.").size(11.0).color(crate::TEXT_DIM));
+                        ui.end_row();
+                    }
+                    _ => {
+                        row(ui, "");
+                        ui.label(RichText::new("The bundled offline model. Pick your own to use a stronger or custom AI.").size(11.0).color(crate::TEXT_DIM));
+                        ui.end_row();
+                    }
+                }
             }
             Section::Export => {
                 row(ui, "Autosave every");
