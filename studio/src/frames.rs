@@ -41,18 +41,22 @@ struct FrameEvent {
 pub struct Frames {
     app: AppHandle,
     shared: Arc<(Mutex<Shared>, Condvar)>,
+    /// Woken whenever a new picture is kept, for the MJPEG stream.
+    news: Arc<Condvar>,
 }
 
 impl Frames {
     pub fn start(app: AppHandle) -> Self {
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let worker = Arc::clone(&shared);
+        let news = Arc::new(Condvar::new());
+        let notify = Arc::clone(&news);
         let handle = app.clone();
         thread::Builder::new()
             .name("studio-preview".into())
-            .spawn(move || run(handle, worker))
+            .spawn(move || run(handle, worker, notify))
             .expect("start the preview worker");
-        Self { app, shared }
+        Self { app, shared, news }
     }
 
     /// Shows a picture from playback right away.
@@ -63,6 +67,9 @@ impl Frames {
             shared.shown += 1;
             shared.shown
         };
+        self.news.notify_all();
+        // The page only needs the time from playback pictures; the stream
+        // carries the picture itself.
         let _ = self.app.emit("frame", FrameEvent { id, at, ms: 0, error: None });
     }
 
@@ -84,9 +91,16 @@ impl Frames {
     pub fn latest(&self) -> Option<Arc<Vec<u8>>> {
         self.shared.0.lock().unwrap().latest.clone()
     }
+
+    /// Waits (up to `wait`) for a picture newer than `after`.
+    pub fn newer(&self, after: u64, wait: std::time::Duration) -> Option<(u64, Arc<Vec<u8>>)> {
+        let state = self.shared.0.lock().unwrap();
+        let (state, _) = self.news.wait_timeout_while(state, wait, |s| s.shown <= after || s.latest.is_none()).unwrap();
+        (state.shown > after).then(|| state.latest.clone().map(|l| (state.shown, l))).flatten()
+    }
 }
 
-fn run(app: AppHandle, shared: Arc<(Mutex<Shared>, Condvar)>) {
+fn run(app: AppHandle, shared: Arc<(Mutex<Shared>, Condvar)>, news: Arc<Condvar>) {
     let (lock, wake) = &*shared;
     let mut done: Option<(Request, u64)> = None;
     loop {
@@ -112,6 +126,7 @@ fn run(app: AppHandle, shared: Arc<(Mutex<Shared>, Condvar)>) {
                 Err(error) => (state.shown, Some(error)),
             }
         };
+        news.notify_all();
         let _ = app.emit("frame", FrameEvent { id, at: request.at, ms: began.elapsed().as_millis() as u64, error });
     }
 }

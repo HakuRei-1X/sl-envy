@@ -1,7 +1,7 @@
 <script lang="ts">
   import IdleGoo from './IdleGoo.svelte';
   import { onMount } from 'svelte';
-  import { frameUrl, inTauri, onFrame, requestFrame, type ProjectView } from './api';
+  import { inTauri, onFrame, requestFrame, streamUrl, type ProjectView } from './api';
 
   let {
     project,
@@ -17,6 +17,12 @@
   let renderMs = $state<number | null>(null);
   let error = $state<string | null>(null);
   let waiting = $state(false);
+  // In the app, pictures arrive as an MJPEG stream the browser paints itself.
+  let stream = $state('');
+  // While the playhead moves fast (scrubbing), ask for a quicker half-size
+  // draft; the full-size picture follows once it settles.
+  let lastChange = 0;
+  let settle: ReturnType<typeof setTimeout> | undefined;
 
   const aspect = $derived(project && project.width > 0 && project.height > 0 ? project.width / project.height : 16 / 9);
   const fit = $derived.by(() => {
@@ -35,8 +41,18 @@
     void refresh;
     if (!project || fit.w < 8 || playing) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const at = playhead, w = fit.w * dpr, h = fit.h * dpr;
+    const now = performance.now();
+    const fast = now - lastChange < 140;
+    lastChange = now;
     waiting = true;
-    requestFrame(playhead, fit.w * dpr, fit.h * dpr);
+    clearTimeout(settle);
+    if (fast) {
+      requestFrame(at, w / 2, h / 2);
+      settle = setTimeout(() => requestFrame(at, w, h), 160);
+    } else {
+      requestFrame(at, w, h);
+    }
   });
 
   function draw(image: CanvasImageSource | null, at: number) {
@@ -65,6 +81,7 @@
   }
 
   onMount(() => {
+    void streamUrl().then((url) => (stream = url));
     let latest = 0;
     const stop = onFrame((event) => {
       if (event.id < latest) return;
@@ -73,10 +90,7 @@
       if (event.ms > 0) renderMs = event.ms;
       error = event.error;
       if (event.error) return;
-      if (!inTauri) { draw(null, event.at); return; }
-      const image = new Image();
-      image.onload = () => { if (event.id === latest) draw(image, event.at); };
-      image.src = frameUrl(event.id);
+      if (!inTauri) draw(null, event.at);
     });
     return () => { stop.then((f) => f()); };
   });
@@ -85,7 +99,8 @@
 <div class="viewer" bind:clientWidth={boxWidth} bind:clientHeight={boxHeight}>
   {#if project}
     <div class="frame" style:width="{fit.w}px" style:height="{fit.h}px">
-      <canvas bind:this={canvas} aria-label="Program monitor"></canvas>
+      {#if stream}<img class="live" src={stream} alt="Program monitor" draggable="false" />
+      {:else}<canvas bind:this={canvas} aria-label="Program monitor"></canvas>{/if}
       {#if error}<p class="error">{error}</p>{/if}
     </div>
     {#if !playing}<span class="stat mono" class:busy={waiting}>{renderMs === null ? 'Rendering…' : `${renderMs} ms`}</span>{/if}
@@ -97,7 +112,8 @@
 <style>
   .viewer { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; background: #050506; }
   .frame { position: relative; background: #000; border-radius: 2px; overflow: hidden; box-shadow: 0 0 0 1px #0c0c0d; }
-  canvas { display: block; width: 100%; height: 100%; }
+  canvas, .live { display: block; width: 100%; height: 100%; }
+  .live { object-fit: contain; }
   .error { position: absolute; inset: auto 8px 8px; margin: 0; padding: 8px 10px; border-radius: 4px; background: rgba(40, 10, 18, .9); color: #f6c9d6; white-space: pre-wrap; max-height: 50%; overflow: auto; user-select: text; }
   .idle { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
   .empty { color: var(--muted); margin: 0; }

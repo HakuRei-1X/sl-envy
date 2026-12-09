@@ -6,6 +6,7 @@ mod deliver;
 mod edit;
 mod frames;
 mod library;
+mod stream;
 mod player;
 mod view;
 
@@ -24,6 +25,7 @@ struct App {
     waves: Mutex<HashMap<PathBuf, Option<Arc<Wave>>>>,
     drafts: celine::Drafts,
     deliver: deliver::Deliver,
+    stream: stream::Stream,
 }
 
 fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
@@ -118,6 +120,10 @@ fn percent_decode(text: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
+
+/// Where the viewer's picture stream is served.
+#[tauri::command]
+fn stream_url(app: State<'_, App>) -> String { app.stream.url.clone() }
 
 #[tauri::command]
 fn places() -> library::Places { library::places() }
@@ -410,9 +416,12 @@ fn main() {
     tauri::Builder::default()
         .setup(|tauri_app| {
             let handle = tauri_app.handle().clone();
+            let frames = Arc::new(Frames::start(handle.clone()));
+            let stream = stream::start(Arc::clone(&frames));
             tauri_app.manage(App {
+                stream,
                 session: Mutex::default(),
-                frames: Arc::new(Frames::start(handle.clone())),
+                frames,
                 player: Player::start(handle),
                 waves: Mutex::default(),
                 drafts: celine::Drafts::default(),
@@ -451,7 +460,7 @@ fn main() {
                 _ => responder.respond(missing()),
             }
         })
-        .invoke_handler(tauri::generate_handler![import_srt, export_srt, places, add_bookmark, remove_bookmark, choose_medal_folder, list_folder, import_paths, recent_projects, autosaves, open_autosave, ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
+        .invoke_handler(tauri::generate_handler![stream_url, import_srt, export_srt, places, add_bookmark, remove_bookmark, choose_medal_folder, list_folder, import_paths, recent_projects, autosaves, open_autosave, ai_settings, set_ai_settings, pick_ai_path, open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

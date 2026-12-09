@@ -144,6 +144,15 @@ pub fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
     let cached = dir.join(format!("{:016x}.jpg", h.finish()));
     if let Ok(bytes) = std::fs::read(&cached) { return Ok(bytes); }
     if kind_of(path) == Some("image") { return std::fs::read(path).map_err(|e| e.to_string()); }
+    // At most three FFmpeg posters at a time, so a big library can't swamp the PC.
+    static SLOTS: (std::sync::Mutex<u32>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+    let mut busy = SLOTS.1.wait_while(SLOTS.0.lock().unwrap(), |n| *n >= 3).unwrap();
+    *busy += 1;
+    drop(busy);
+    struct Release;
+    impl Drop for Release { fn drop(&mut self) { *SLOTS.0.lock().unwrap() -= 1; SLOTS.1.notify_one(); } }
+    let _release = Release;
+    if let Ok(bytes) = std::fs::read(&cached) { return Ok(bytes); }
     let out = media::background_command(media::ffmpeg_path())
         .args(["-v", "error", "-ss", "1", "-i"]).arg(path)
         .args(["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5", "-f", "image2pipe", "-vcodec", "mjpeg", "-"])

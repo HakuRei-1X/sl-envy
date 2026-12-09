@@ -83,7 +83,7 @@
     <div class="bar">
       <input class="search" placeholder="Search clips" bind:value={query} aria-label="Search clips" />
       {#if games.length > 1}
-        <div class="games">
+        <div class="games" onwheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { (e.currentTarget as HTMLElement).scrollLeft += e.deltaY; e.preventDefault(); } }}>
           <button class:on={!game} onclick={() => (game = '')}>All</button>
           {#each games as g}<button class:on={game === g} onclick={() => (game = g)}>{g}</button>{/each}
         </div>
@@ -148,10 +148,12 @@
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   .search { width: 200px; height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .05); color: var(--text); font: inherit; }
-  .games { display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: rgba(118, 118, 128, .2); }
-  .games button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; color: #c7c7cc; }
+  .games { order: 5; flex: 1 0 100%; min-width: 0; display: flex; gap: 2px; padding: 2px; border-radius: 7px; background: rgba(118, 118, 128, .2); overflow-x: auto; scrollbar-width: thin; }
+  .games::-webkit-scrollbar { height: 4px; }
+  .games button { flex: none; white-space: nowrap; height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; color: #c7c7cc; }
   .games button.on { background: #636366; color: #fff; }
-  .count { margin-left: auto; color: var(--muted); }
+  .count { margin-left: auto; color: var(--muted); white-space: nowrap; }
+  .add-btn { white-space: nowrap; }
   .add-btn { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-weight: 600; }
   .empty { margin: auto; color: var(--muted); }
   .preview { display: flex; gap: 14px; padding: 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); }

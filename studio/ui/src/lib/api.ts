@@ -496,3 +496,8 @@ export async function listenAll<T>(event: string, f: (payload: T) => void): Prom
   return listen<T>(event, (e) => f(e.payload));
 }
 export const isCelineWindow = typeof location !== 'undefined' && location.search.includes('celine');
+/** The viewer's live MJPEG picture stream (empty outside the app). */
+export async function streamUrl(): Promise<string> {
+  if (!inTauri) return '';
+  return invoke<string>('stream_url');
+}
