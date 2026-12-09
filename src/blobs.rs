@@ -22,17 +22,16 @@ pub fn goo_image(n: usize, reach: f32, twist: f32, core: f32, brightness: f32) -
         let d = 0.36 * reach;
         balls.push((a.cos() * d, a.sin() * d, 0.085 * (0.25 + 0.75 * reach)));
     }
+    let aa = 7.0 / n as f32;
     let mut pixels = Vec::with_capacity(n * n);
     for py in 0..n {
         let y = (py as f32 + 0.5) / n as f32 - 0.5;
         for px in 0..n {
             let x = (px as f32 + 0.5) / n as f32 - 0.5;
             let field: f32 = balls.iter().map(|&(bx, by, r)| r * r / ((x - bx).powi(2) + (y - by).powi(2) + 1e-5)).sum();
-            let body = smoothstep(0.9, 1.1, field);
-            let glow = (field * 0.16).min(0.3) * (1.0 - body);
-            // Fade to nothing before the image edge so no square outline can show.
-            let edge = 1.0 - smoothstep(0.40, 0.49, x.abs().max(y.abs()));
-            let alpha = ((body + glow).min(1.0) * edge * brightness.clamp(0.0, 1.0) * 255.0) as u8;
+            // Crisp, about one-pixel anti-aliased edge; no glow, so there is no gradient
+            // halo and nothing to reveal the texture's square bounds.
+            let alpha = (smoothstep(1.0 - aa, 1.0 + aa, field) * brightness.clamp(0.0, 1.0) * 255.0) as u8;
             pixels.push(Color32::from_rgba_unmultiplied(BLUE.r(), BLUE.g(), BLUE.b(), alpha));
         }
     }
@@ -63,13 +62,14 @@ impl Blobs {
         // A quarter turn per cycle: the X is symmetric, so the loop is seamless.
         let twist = std::f32::consts::FRAC_PI_4 + (t / CYCLE) * std::f32::consts::FRAC_PI_2;
         let breathe = 1.0 + 0.05 * (u * std::f32::consts::TAU).sin();
-        let image = goo_image(80, reach, twist, 0.15 * breathe, 0.78);
+        let size = rect.width().min(rect.height()) * 0.36;
+        let n = ((size * ctx.pixels_per_point()).round() as usize).clamp(64, 420);
+        let image = goo_image(n, reach, twist, 0.15 * breathe, 0.85);
         match &mut self.texture {
             Some(texture) => texture.set(image, TextureOptions::LINEAR),
             slot => *slot = Some(ctx.load_texture("idle_goo", image, TextureOptions::LINEAR)),
         }
         if let Some(texture) = &self.texture {
-            let size = rect.width().min(rect.height()) * 0.36;
             let area = egui::Rect::from_center_size(rect.center() - egui::vec2(0.0, rect.height() * 0.06), egui::Vec2::splat(size));
             ui.painter().image(texture.id(), area, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), Color32::WHITE);
         }

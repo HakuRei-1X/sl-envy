@@ -1,4 +1,4 @@
-use super::{srt, workspace_ui, NativeEditor, BG, BORDER, PANEL, TEXT};
+use super::{srt, workspace_ui, NativeEditor, BG, BORDER, TEXT};
 use eframe::egui::{self, Color32, RichText};
 
 impl NativeEditor {

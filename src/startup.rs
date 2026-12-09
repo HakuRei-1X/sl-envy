@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, ColorImage, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, TextureHandle, TextureOptions};
 use std::time::{Duration, Instant};
 
 // Startup sequence (seconds), blob-only, no wordmark:
@@ -61,7 +61,6 @@ pub struct Splash {
 impl Splash {
     /// Renders the central metaball (one core plus four lobes) into a small texture.
     fn paint_goo(&mut self, ctx: &egui::Context, painter: &egui::Painter, center: egui::Pos2, unit: f32, t: f32) {
-        const N: usize = 96;
         let k = phase(t, POP_END, GOO_END);
         // Two knead cycles: lobes reach out, twist a quarter turn, retract.
         let cycle = (k * 2.0).fract();
@@ -69,27 +68,8 @@ impl Splash {
         let twist = std::f32::consts::FRAC_PI_4 + ease(k) * std::f32::consts::PI;
         let core_r = 0.16 * pop(phase(t, 0.0, POP_END)).max(0.0);
         let breathe = 1.0 + 0.06 * (t * 9.0).sin() * (1.0 - k);
-        let mut balls = vec![(0.0_f32, 0.0_f32, core_r * breathe * (1.0 - 0.18 * reach))];
-        for i in 0..4 {
-            let a = twist + i as f32 * std::f32::consts::FRAC_PI_2;
-            let d = 0.36 * reach;
-            balls.push((a.cos() * d, a.sin() * d, 0.085 * (0.25 + 0.75 * reach)));
-        }
-        let mut pixels = Vec::with_capacity(N * N);
-        for py in 0..N {
-            let y = (py as f32 + 0.5) / N as f32 - 0.5;
-            for px in 0..N {
-                let x = (px as f32 + 0.5) / N as f32 - 0.5;
-                let field: f32 = balls.iter().map(|&(bx, by, r)| r * r / ((x - bx).powi(2) + (y - by).powi(2) + 1e-5)).sum();
-                let a = smoothstep(0.9, 1.1, field);
-                let glow = (field * 0.18).min(0.35) * (1.0 - a);
-                // Fade to nothing before the texture edge so no square outline shows.
-                let edge = 1.0 - smoothstep(0.40, 0.49, x.abs().max(y.abs()));
-                let alpha = (a + glow).min(1.0) * edge;
-                pixels.push(Color32::from_rgba_unmultiplied(BLUE.r(), BLUE.g(), BLUE.b(), (alpha * 255.0) as u8));
-            }
-        }
-        let image = ColorImage { size: [N, N], source_size: egui::vec2(N as f32, N as f32), pixels };
+        let n = ((unit * ctx.pixels_per_point()).round() as usize).clamp(96, 640);
+        let image = crate::blobs::goo_image(n, reach, twist, core_r * breathe, 1.0);
         match &mut self.goo {
             Some(texture) => texture.set(image, TextureOptions::LINEAR),
             slot => *slot = Some(ctx.load_texture("startup_goo", image, TextureOptions::LINEAR)),
