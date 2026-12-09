@@ -36,7 +36,7 @@ fn bundled_ffmpeg() -> Option<PathBuf> {
             dirs.extend(std::fs::read_dir(up).into_iter().flatten().flatten().map(|e| e.path()));
         }
         // Only when PATH has none: a bare name that resolves is preferred.
-        let on_path = std::process::Command::new(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }).arg("-version")
+        let on_path = background_command(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }).arg("-version")
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok();
         if on_path { return None; }
         dirs.into_iter().map(|d| d.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" })).find(|p| p.is_file())

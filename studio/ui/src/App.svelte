@@ -29,8 +29,13 @@
   let playing = $state(false);
   let viewerSize = $state({ w: 0, h: 0 });
 
+  // Fast playback (the WebView decodes the clips itself) unless the person
+  // asks for the exact rendered picture while playing.
+  let exactPlayback = $state(localStorage.getItem('exactPlayback') === '1');
+  $effect(() => localStorage.setItem('exactPlayback', exactPlayback ? '1' : '0'));
   async function play() {
     if (!project || playing) return;
+    if (!exactPlayback && project.clips.length) { playing = true; return; }
     try {
       const started = await startPlayback(playhead, viewerSize.w || 960, viewerSize.h || 540);
       playing = true;
@@ -43,6 +48,7 @@
   async function stop() {
     if (!playing) return;
     playing = false;
+    if (!exactPlayback) return;
     const at = await pausePlayback();
     if (at !== null && project) playhead = Math.min(at, project.duration);
   }
@@ -234,6 +240,7 @@
 
   const actions = $derived<Action[]>([
     { name: 'New project', detail: 'Start an empty project', run: fresh },
+    { name: exactPlayback ? 'Fast playback' : 'Exact playback', detail: exactPlayback ? 'Play with the video decoder: smooth and sharp' : 'Play the rendered picture with every effect (slower)', run: () => (exactPlayback = !exactPlayback) },
     { name: topbar === 'light' ? 'Dark title bar' : 'Light title bar', detail: 'Switch the colour of the bar at the top', run: () => (topbar = topbar === 'light' ? 'dark' : 'light') },
     { name: 'Open project', detail: 'Load a saved project', keys: 'Ctrl+O', run: () => open() },
     { name: 'Import media', detail: 'Add videos, sounds or pictures', keys: 'Ctrl+I', run: addMedia },
@@ -270,7 +277,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.12</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.13</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -338,11 +345,12 @@
     {#if page !== 'Media'}
     <section class="monitor glass" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
-      <Viewer {project} {playhead} {playing} {refresh} bind:size={viewerSize} />
+      <Viewer {project} bind:playhead {playing} fast={!exactPlayback} onend={() => (playing = false)} {refresh} bind:size={viewerSize} />
       <div class="transport">
         <button class="ib" aria-label="Back one second" onclick={() => step(-1)} disabled={!project}>⏮</button>
         <button class="play" class:live={playing} aria-label={playing ? 'Pause' : 'Play'} title="Play or pause (Space). J back, K stop, L play" onclick={toggle} disabled={!project}>{playing ? '❚❚' : '▶'}</button>
         <button class="ib" aria-label="Forward one second" onclick={() => step(1)} disabled={!project}>⏭</button>
+        <button class="ib mode" class:on={exactPlayback} disabled={playing} title={exactPlayback ? 'Exact: plays the rendered picture with every effect (slower)' : 'Fast: smooth playback with the video decoder; effects show when paused'} onclick={() => (exactPlayback = !exactPlayback)}>{exactPlayback ? 'Exact' : 'Fast'}</button>
       </div>
     </section>
     {/if}
@@ -381,6 +389,7 @@
   .row { display: flex; align-items: center; height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: rgba(255, 255, 255, .04); color: var(--soft); text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .row:hover { background: rgba(255, 255, 255, .09); color: #fff; }
   .row span { margin-left: auto; padding-left: 10px; color: var(--muted); font-size: 11px; }
+  .mode { position: absolute; right: 10px; font-size: 11px; height: 24px; }
   .win { display: flex; align-self: stretch; margin: -1px -10px -1px 8px; }
   .win button { width: 46px; border: 0; background: transparent; color: #b5b2b8; display: grid; place-items: center; }
   .win button:hover { background: rgba(255, 255, 255, .08); color: #fff; }
@@ -435,7 +444,7 @@
   .primary:hover { background: #82304a; }
 
   .monitor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-  .transport { height: 52px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; border-top: 1px solid var(--hair); }
+  .transport { position: relative; height: 52px; flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; border-top: 1px solid var(--hair); }
   .transport .ib { width: 36px; height: 32px; padding: 0; font-size: 14px; color: var(--soft); }
   .play { width: 48px; height: 34px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-size: 14px; }
   .play:hover:not(:disabled) { background: #82304a; }

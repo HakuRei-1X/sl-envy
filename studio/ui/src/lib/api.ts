@@ -469,7 +469,7 @@ export async function onDropFiles(f: (paths: string[]) => void): Promise<() => v
 }
 /** A URL the page can play a local media file from. */
 export async function mediaUrl(path: string): Promise<string> {
-  if (!inTauri) return '';
+  if (!inTauri) return (globalThis as { __demoPlan?: unknown }).__demoPlan ? path : '';
   const { convertFileSrc } = await import('@tauri-apps/api/core');
   return convertFileSrc(path);
 }
@@ -500,4 +500,17 @@ export const isCelineWindow = typeof location !== 'undefined' && location.search
 export async function streamUrl(): Promise<string> {
   if (!inTauri) return '';
   return invoke<string>('stream_url');
+}
+
+// ---- Fast (native) playback ----
+export interface NativeSegment { start: number; end: number; path: string; source: number; speed: number }
+export interface NativeSound { path: string; start: number; source: number; length: number; speed: number; volume: number }
+export interface NativePlan {
+  duration: number; segments: NativeSegment[]; video_sound: boolean; sounds: NativeSound[];
+  captions: { start: number; end: number; text: string }[];
+  look: { size: number; bold: boolean; italic: boolean; uppercase: boolean; outline: number; outline_color: string; color: string; margin: number; vertical: 'top' | 'middle' | 'bottom'; height: number };
+}
+export async function nativePlan(): Promise<NativePlan | null> {
+  if (!inTauri) return (globalThis as { __demoPlan?: NativePlan }).__demoPlan ?? null;
+  return invoke<NativePlan>('native_plan');
 }
