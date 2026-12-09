@@ -5,9 +5,13 @@
   import { askCeline, keepDraft, onCelineStep, previewDraft, SETUP, type CelineDraft, type Update } from './api';
   import CelineSettings from './CelineSettings.svelte';
   import { liquid } from './liquid';
+  import LavaLamp from './LavaLamp.svelte';
 
-  let { playhead, onkept, onundo, onpreview }: {
+  let { playhead, onkept, onundo, onpreview, popped = false, onpopout, onclose }: {
     playhead: number;
+    popped?: boolean;
+    onpopout?: () => void;
+    onclose?: () => void;
     onkept: (update: Update) => void;
     onundo: () => void;
     onpreview: () => void;
@@ -81,15 +85,18 @@
 </script>
 
 <aside class="celine glass enter" class:busy={thinking} aria-label="Céline">
-  <div class="blob a" aria-hidden="true"></div>
-  <div class="blob b" aria-hidden="true"></div>
-  <div class="blob c" aria-hidden="true"></div>
-  <div class="frost" use:liquid={{ radius: 14, strength: 64, blur: 3.5 }}>
-    <header>
+  <LavaLamp busy={thinking} />
+  <div class="frost" use:liquid={{ radius: 14, strength: 64, blur: 9 }}>
+    <header data-tauri-drag-region={popped ? true : undefined}>
       <div class="orb" class:breathe={thinking} aria-hidden="true"><span></span></div>
       <strong>Céline</strong>
       <span class="status">{thinking ? 'Working' : 'Ready'}</span>
       <button class="ib gear" class:on={settings} onclick={() => (settings = !settings)} aria-label="Céline settings" title="Céline settings">⚙</button>
+      {#if popped}
+        <button class="ib gear" onclick={onclose} aria-label="Close Céline's window" title="Close (Céline goes back into Studio)">✕</button>
+      {:else if onpopout}
+        <button class="ib gear" onclick={onpopout} aria-label="Open Céline in her own window" title="Pop out into her own window"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1.5h3.5V5M10.5 1.5 6 6M5 2H2v8h8V7" /></svg></button>
+      {/if}
     </header>
     {#if settings}
     <CelineSettings onclose={() => (settings = false)} />
@@ -141,32 +148,23 @@
 
 <style>
   .celine { width: 380px; flex: none; position: relative; overflow: hidden; background: #121115; border-radius: var(--radius); border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 8px 22px rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .6); display: flex; flex-direction: column; }
-  /* Vivid colour that keeps moving behind the glass. */
-  .blob { position: absolute; border-radius: 50%; }
-  .busy .blob { animation-duration: 3.5s !important; }
-  .a { left: -40px; top: 40px; width: 260px; height: 260px; background: #a8395d; opacity: .75; animation: driftA 7s ease-in-out infinite; }
-  .b { right: -70px; top: 210px; width: 280px; height: 280px; background: #4e3a8f; opacity: .7; animation: driftB 9s ease-in-out infinite; }
-  .c { left: 70px; bottom: -70px; width: 240px; height: 240px; background: #c95b74; opacity: .6; animation: driftC 6s ease-in-out infinite; }
-  @keyframes driftA { 0%, 100% { transform: translate(0, 0) scale(1) } 50% { transform: translate(110px, 90px) scale(1.25) } }
-  @keyframes driftB { 0%, 100% { transform: translate(0, 0) scale(1.1) } 50% { transform: translate(-100px, -80px) scale(.85) } }
-  @keyframes driftC { 0%, 100% { transform: translate(0, 0) } 50% { transform: translate(50px, -110px) } }
   /* White frosted glass: a milky tint, heavy blur, a bright rim and a sheen
      across the top edge like light catching a pane. */
   .frost {
     position: relative; margin: 10px; flex: 1; min-height: 0; border-radius: 14px; display: flex; flex-direction: column; overflow: hidden;
     background: rgba(255, 255, 255, .1);
     /* Specular rim: bright where light hits the top-left bevel, dim below. */
-    box-shadow: inset 1.5px 1.5px 0 -0.5px rgba(255, 255, 255, .75), inset -1px -1px 0 -0.5px rgba(255, 255, 255, .35),
-      inset 0 0 0 1px rgba(255, 255, 255, .12), inset 0 0 18px rgba(255, 255, 255, .08), 0 14px 40px rgba(0, 0, 0, .4);
+    box-shadow: inset 1px 1px 0 -0.5px rgba(255, 255, 255, .55), inset -1px -1px 0 -0.5px rgba(255, 255, 255, .2),
+      inset 0 0 0 1px rgba(255, 255, 255, .1), 0 10px 28px rgba(0, 0, 0, .35);
     backdrop-filter: blur(28px) saturate(1.6) brightness(1.08); -webkit-backdrop-filter: blur(28px) saturate(1.6) brightness(1.08);
   }
   /* A soft specular highlight that drifts slowly across the top of the pane. */
   .frost::before { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
-    background: radial-gradient(120% 60% at 20% -10%, rgba(255, 255, 255, .28), rgba(255, 255, 255, 0) 55%),
-      radial-gradient(80% 40% at 100% 110%, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 60%); }
-  :global(.liquid-on).frost { background: rgba(255, 255, 255, .06); }
+    background: radial-gradient(120% 50% at 20% -10%, rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 55%); }
+  :global(.liquid-on).frost { background: rgba(255, 255, 255, .1); }
   .frost > :global(*) { position: relative; }
-  header { height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid rgba(255, 255, 255, .18); }
+  header strong, .status { text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+  header { background: rgba(18, 16, 22, .45); height: 46px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid rgba(255, 255, 255, .18); }
   header strong { font-size: 13px; }
   .status { margin-left: auto; color: #cfc6d2; }
   .orb { width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .18); border: 1px solid rgba(255, 255, 255, .35); display: grid; place-items: center; }
@@ -176,8 +174,8 @@
   .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow-y: auto; }
   .msg { max-width: 82%; padding: 9px 12px; border-radius: 10px; line-height: 1.45; user-select: text; }
   .msg.you { align-self: flex-end; background: rgba(110, 38, 61, .85); border: 1px solid rgba(255, 255, 255, .12); }
-  .msg.celine { align-self: flex-start; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .2); }
-  .card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .12); }
+  .msg.celine { align-self: flex-start; background: rgba(18, 16, 22, .62); border: 1px solid rgba(255, 255, 255, .16); }
+  .card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 10px; background: rgba(18, 16, 22, .62); border: 1px solid rgba(255, 255, 255, .12); }
   .row { display: flex; align-items: center; gap: 6px; }
   .dot { width: 4px; height: 4px; border-radius: 50%; background: #fff; animation: dots 1.2s infinite; }
   .d2 { animation-delay: .15s; } .d3 { animation-delay: .3s; }
@@ -186,9 +184,11 @@
   @keyframes shimmer { 0% { background-position: -160px 0 } 100% { background-position: 320px 0 } }
   .gear { margin-left: 6px; font-size: 14px; opacity: .7; }
   .gear.on, .gear:hover { opacity: 1; }
+  .gear svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.2; }
+  .gear + .gear { margin-left: 0; }
   .setup { display: block; margin-top: 8px; height: 28px; padding: 0 12px; border-radius: 8px; border: 0; color: #fff; background: var(--wine); font-weight: 600; }
   .msg.error { border-color: rgba(233, 162, 187, .45); color: #f2d6e0; }
-  .draft { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); }
+  .draft { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 10px; background: rgba(18, 16, 22, .66); border: 1px solid rgba(255, 255, 255, .14); }
   .draft.on { border-color: var(--rose); box-shadow: 0 0 0 1px rgba(233, 162, 187, .35); }
   .draft ul { margin: 0; padding-left: 16px; color: #d9d2dc; }
   .acts { display: flex; gap: 6px; align-items: center; }
@@ -198,11 +198,11 @@
   .step { display: flex; align-items: center; gap: 8px; color: #d9d2dc; }
   .step i { width: 6px; height: 6px; border-radius: 50%; background: var(--rose); }
   .step.live i { animation: breathe 1.2s ease-in-out infinite; }
-  .hint { margin: 0; color: #bdb6c0; line-height: 1.5; }
+  .hint { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(18, 16, 22, .62); border: 1px solid rgba(255, 255, 255, .12); color: #ece8ee; line-height: 1.5; }
   .chips { margin-top: auto; display: flex; flex-wrap: wrap; gap: 6px; }
-  .chips button { height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .24); background: rgba(255, 255, 255, .06); font-size: 11px; }
-  .chips button:hover { background: rgba(255, 255, 255, .12); }
-  .ask { display: flex; align-items: center; gap: 8px; height: 42px; flex: none; padding: 0 6px 0 12px; border-radius: 8px; background: rgba(0, 0, 0, .28); border: 1px solid rgba(255, 255, 255, .14); }
+  .chips button { height: 28px; padding: 0 10px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .24); background: rgba(18, 16, 22, .62); font-size: 11px; color: #f2eef4; }
+  .chips button:hover { background: rgba(40, 34, 46, .8); }
+  .ask { display: flex; align-items: center; gap: 8px; height: 42px; flex: none; padding: 0 6px 0 12px; border-radius: 8px; background: rgba(14, 12, 18, .7); border: 1px solid rgba(255, 255, 255, .14); }
   .ask input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; outline: none; }
   .ask button { width: 32px; height: 32px; border: 0; border-radius: 4px; background: var(--wine); color: #fff; }
   .sr { position: absolute; left: -9999px; }

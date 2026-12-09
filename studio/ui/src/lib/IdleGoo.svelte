@@ -16,7 +16,7 @@
       const reach = u < 0.72 ? Math.sin(u / 0.72 * Math.PI) ** 0.8 : 0;
       const twist = Math.PI / 4 + (t / CYCLE) * Math.PI / 2;
       const breathe = 1 + 0.05 * Math.sin(u * Math.PI * 2);
-      ctx.putImageData(gooImage(N, reach, twist, 0.15 * breathe, 0.9, 1), 0, 0);
+      ctx.putImageData(gooImage(N, reach, twist, 0.15 * breathe, 0.9, 0.3), 0, 0);
       if (!reducedMotion()) frame = requestAnimationFrame(draw);
     };
     draw();
@@ -27,5 +27,5 @@
 <canvas class="goo" bind:this={canvas} aria-hidden="true"></canvas>
 
 <style>
-  .goo { width: min(36%, 36vh); aspect-ratio: 1; filter: drop-shadow(0 0 24px rgba(196, 74, 112, .35)); }
+  .goo { width: min(36%, 36vh); aspect-ratio: 1; filter: drop-shadow(0 0 10px rgba(196, 74, 112, .18)); }
 </style>

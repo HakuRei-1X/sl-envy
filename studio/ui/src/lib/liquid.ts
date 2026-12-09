@@ -89,7 +89,7 @@ export function liquid(node: HTMLElement, options: LiquidOptions = {}) {
     }
     blur.setAttribute('stdDeviation', String(opts.blur ?? 3));
     shift.setAttribute('scale', String(opts.strength ?? 70));
-    node.style.backdropFilter = `url(#${id}) saturate(1.5) brightness(1.08)`;
+    node.style.backdropFilter = `url(#${id}) saturate(1.3)`;
     node.classList.add('liquid-on');
   };
   const observer = new ResizeObserver(draw);

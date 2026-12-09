@@ -2,7 +2,7 @@
   // Media page library: Medal clips grouped by game, plus the user's
   // bookmarked folders. Double-click or "Add" puts clips on the timeline.
   import { onMount } from 'svelte';
-  import { addBookmark, ago, chooseMedalFolder, listFolder, places, removeBookmark, thumbUrl, type LibraryClip, type Places } from './api';
+  import { mediaUrl, addBookmark, ago, chooseMedalFolder, listFolder, places, removeBookmark, thumbUrl, type LibraryClip, type Places } from './api';
 
   let { onimport }: { onimport: (paths: string[]) => Promise<void> } = $props();
   let where = $state<Places | null>(null);
@@ -13,9 +13,24 @@
   let game = $state('');
   let chosen = $state<string[]>([]);
   let adding = $state(false);
+  // The preview always shows something: the hovered clip, else the last
+  // selected one, else the newest.
+  let hovered = $state<LibraryClip | null>(null);
+  let src = $state('');
+  let muted = $state(true);
+  let failed = $state(false);
+  let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const clip = focus;
+    failed = false;
+    if (!clip) { src = ''; return; }
+    void mediaUrl(clip.path).then((url) => { if (focus === clip) src = url; });
+  });
+  const hover = (c: LibraryClip | null) => { clearTimeout(hoverTimer); hoverTimer = setTimeout(() => (hovered = c), c ? 140 : 250); };
 
   const games = $derived([...new Set(clips.map((c) => c.game).filter(Boolean))]);
   const shown = $derived(clips.filter((c) => (!game || c.game === game) && (!query || c.name.toLowerCase().includes(query.toLowerCase()))));
+  const focus = $derived(hovered ?? clips.find((c) => c.path === chosen[chosen.length - 1]) ?? shown[0] ?? null);
   const size = (b: number) => (b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 
   onMount(async () => {
@@ -76,6 +91,25 @@
       <span class="count">{loading ? 'Loading…' : `${shown.length} clips`}</span>
       <button class="add-btn" disabled={!chosen.length || adding} onclick={() => add(chosen)}>{adding ? 'Adding…' : chosen.length > 1 ? `Add ${chosen.length} to timeline` : 'Add to timeline'}</button>
     </div>
+    {#if focus}
+      <div class="preview">
+        <div class="screen">
+          {#if focus.kind === 'image' && src}<img src={src} alt="" />
+          {:else if src && !failed}<!-- svelte-ignore a11y_media_has_caption --><video {src} autoplay loop {muted} playsinline onerror={() => (failed = true)}></video>
+          {:else if thumbUrl(focus.path)}<img src={thumbUrl(focus.path)} alt="" />
+          {:else}<div class="blank">{focus.kind}</div>{/if}
+        </div>
+        <div class="info">
+          <strong title={focus.name}>{focus.name}</strong>
+          <span>{focus.game || focus.kind}</span>
+          <span>{ago(focus.modified)} · {size(focus.bytes)}</span>
+          <div class="acts">
+            <button class="add-btn" disabled={adding} onclick={() => add([focus!.path])}>Add to timeline</button>
+            {#if focus.kind !== 'image'}<button class="sound" onclick={() => (muted = !muted)}>{muted ? 'Sound on' : 'Mute'}</button>{/if}
+          </div>
+        </div>
+      </div>
+    {/if}
     {#if !folder}
       <p class="empty">Pick Medal clips or bookmark a folder to browse your recordings.</p>
     {:else if !loading && !shown.length}
@@ -83,7 +117,7 @@
     {:else}
       <div class="grid">
         {#each shown as c (c.path)}
-          <button class="card" class:on={chosen.includes(c.path)} title={c.path} onclick={(e) => toggle(c.path, e)} ondblclick={() => add([c.path])}>
+          <button class="card" class:on={chosen.includes(c.path)} title={c.path} onclick={(e) => toggle(c.path, e)} ondblclick={() => add([c.path])} onmouseenter={() => hover(c)} onmouseleave={() => hover(null)}>
             <div class="poster">
               {#if thumbUrl(c.path)}<img src={thumbUrl(c.path)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />{/if}
               <span class="kind">{c.kind}</span>
@@ -120,6 +154,14 @@
   .count { margin-left: auto; color: var(--muted); }
   .add-btn { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: var(--wine); color: #fff; font-weight: 600; }
   .empty { margin: auto; color: var(--muted); }
+  .preview { display: flex; gap: 14px; padding: 12px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+  .screen { height: 220px; aspect-ratio: 16 / 9; max-width: 60%; flex: none; border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 6px 18px rgba(0, 0, 0, .45), 0 0 0 1px rgba(255, 255, 255, .06); }
+  .screen video, .screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .blank { height: 100%; display: grid; place-items: center; color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: .08em; }
+  .info { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-top: 2px; color: var(--muted); }
+  .info strong { color: var(--text); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acts { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .sound { height: 28px; padding: 0 12px; border-radius: 6px; border: 1px solid #3a3a40; background: transparent; color: var(--soft); }
   .grid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; padding: 12px; align-content: start; }
   .card { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; color: inherit; }
   .card:hover { background: rgba(255, 255, 255, .05); }

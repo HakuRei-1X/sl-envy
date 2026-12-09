@@ -2,8 +2,11 @@
   import Splash from './lib/Splash.svelte';
   import Library from './lib/Library.svelte';
   import FileMenu from './lib/FileMenu.svelte';
-  import { onDropFiles, importSrt, exportSrt, importPaths, openAutosave, recentProjects, autosaves as listAutosaves, ago, type RecentProject, type Draft } from './lib/api';
+  import { popOutCeline, emitAll, listenAll, onDropFiles, importSrt, exportSrt, importPaths, openAutosave, recentProjects, autosaves as listAutosaves, ago, type RecentProject, type Draft } from './lib/api';
   let splash = $state(true);
+  // Title bar colour: light (default) stands out from the dark panels; dark is the old look.
+  let topbar = $state(localStorage.getItem('topbar') ?? 'light');
+  $effect(() => localStorage.setItem('topbar', topbar));
   import { onMount } from 'svelte';
   import { windowAction, edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
@@ -48,7 +51,17 @@
   let notice = $state<string | null>(null);
   // The right-hand panel: the inspector or Céline, like tabs.
   let side = $state<'inspector' | 'celine' | null>('celine');
-  const showSide = (panel: 'inspector' | 'celine') => (side = side === panel ? null : panel);
+  let celineOut = $state(false);
+  const showSide = (panel: 'inspector' | 'celine') => {
+    if (panel === 'celine' && celineOut) { void popOutCeline(() => (celineOut = false)); return; }
+    side = side === panel ? null : panel;
+  };
+  async function popOut() {
+    if (await popOutCeline(() => { celineOut = false; side = 'celine'; })) { celineOut = true; if (side === 'celine') side = null; }
+  }
+  // Keep a popped-out Céline in step with this window.
+  let playheadTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => { const t = playhead; if (!celineOut) return; clearTimeout(playheadTimer); playheadTimer = setTimeout(() => emitAll('playhead', t), 120); });
   let searching = $state(false);
   let refresh = $state(0);
   let page = $state('Edit');
@@ -197,6 +210,10 @@
   }
 
   onMount(async () => {
+    listenAll<Update>('celine-kept', (u) => { current = u; refresh++; });
+    listenAll('celine-undo', () => change({ op: 'undo' }));
+    listenAll('celine-preview', () => refresh++);
+    listenAll('celine-hello', () => emitAll('playhead', playhead));
     onDropFiles((paths) => {
       const projects = paths.filter((p) => p.toLowerCase().endsWith('.json'));
       if (projects.length) open(projects[0]); else addPaths(paths);
@@ -217,6 +234,7 @@
 
   const actions = $derived<Action[]>([
     { name: 'New project', detail: 'Start an empty project', run: fresh },
+    { name: topbar === 'light' ? 'Dark title bar' : 'Light title bar', detail: 'Switch the colour of the bar at the top', run: () => (topbar = topbar === 'light' ? 'dark' : 'light') },
     { name: 'Open project', detail: 'Load a saved project', keys: 'Ctrl+O', run: () => open() },
     { name: 'Import media', detail: 'Add videos, sounds or pictures', keys: 'Ctrl+I', run: addMedia },
     { name: 'Save project', detail: 'Save the current edit', keys: 'Ctrl+S', enabled: !!project, run: () => save() },
@@ -244,7 +262,7 @@
 
 {#if splash}<Splash ondone={() => (splash = false)} />{/if}
 <div class="app">
-  <header class="top glass" data-tauri-drag-region>
+  <header class="top glass" class:light={topbar === 'light'} data-tauri-drag-region>
     <FileMenu canSave={!!project} onsrt={srt} onnew={fresh} onopen={() => open()} onopenpath={(p) => open(p)} onautosave={restore} onsave={save} onimport={addMedia} onlibrary={() => pick('Media')} />
     <button class="ib" onclick={addMedia}>Import…</button>
     <button class="ib" onclick={() => save()} disabled={!project}>Save</button>
@@ -252,7 +270,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.9</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.10</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -315,6 +333,7 @@
     {/if}
     {/if}
 
+    {#if page !== 'Media'}
     <section class="monitor glass" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>
       <Viewer {project} {playhead} {playing} {refresh} bind:size={viewerSize} />
@@ -324,8 +343,9 @@
         <button class="ib" aria-label="Forward one second" onclick={() => step(1)} disabled={!project}>⏭</button>
       </div>
     </section>
+    {/if}
 
-    {#if side === 'celine'}<Celine {playhead} onkept={(u) => { current = u; refresh++; }} onundo={() => change({ op: 'undo' })} onpreview={() => refresh++} />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
+    {#if side === 'celine'}<Celine {playhead} onpopout={popOut} onkept={(u) => { current = u; refresh++; }} onundo={() => change({ op: 'undo' })} onpreview={() => refresh++} />{:else if side === 'inspector'}<Inspector {selected} {project} onedit={change} />{/if}
   </div>
 
   <section class="lower glass">
@@ -366,6 +386,18 @@
   .win .close:hover { background: #c42b3c; }
   .win svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
   .app { height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .top.light { background: #ededf0; color: #1d1d1f; border-color: rgba(0, 0, 0, .12); box-shadow: 0 1px 0 rgba(255, 255, 255, .9) inset, 0 8px 22px rgba(0, 0, 0, .55); }
+  .top.light :global(.ib) { color: #3a3a3c; }
+  .top.light :global(.ib:hover:not(:disabled)), .top.light :global(.ib.on) { background: rgba(0, 0, 0, .07); color: #000; box-shadow: none; }
+  .top.light .status { color: #6e6e73; }
+  .top.light .badge { background: rgba(0, 0, 0, .06); color: #55555a; }
+  .top.light .celine-toggle { color: var(--wine); }
+  .top.light .celine-toggle.on { background: var(--wine); color: #fff; }
+  .top.light .celine-toggle span { background: #c4466e; }
+  .top.light .celine-toggle.on span { background: #fff; }
+  .top.light .win button { color: #3a3a3c; }
+  .top.light .win button:hover { background: rgba(0, 0, 0, .07); color: #000; }
+  .top.light .win .close:hover { background: #c42b3c; color: #fff; }
   .top { height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; overflow: visible; }
   .title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { margin-left: 6px; color: var(--muted); font-size: 11px; }

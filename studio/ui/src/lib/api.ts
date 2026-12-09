@@ -467,3 +467,32 @@ export async function onDropFiles(f: (paths: string[]) => void): Promise<() => v
   const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   return getCurrentWebview().onDragDropEvent((e) => { if (e.payload.type === 'drop' && e.payload.paths.length) f(e.payload.paths); });
 }
+/** A URL the page can play a local media file from. */
+export async function mediaUrl(path: string): Promise<string> {
+  if (!inTauri) return '';
+  const { convertFileSrc } = await import('@tauri-apps/api/core');
+  return convertFileSrc(path);
+}
+
+// ---- Céline in her own window ----
+export async function popOutCeline(onclosed: () => void): Promise<boolean> {
+  if (!inTauri) return false;
+  const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  const existing = await WebviewWindow.getByLabel('celine');
+  if (existing) { await existing.setFocus(); return true; }
+  const w = new WebviewWindow('celine', { url: 'index.html?celine', title: 'Céline', width: 420, height: 760, minWidth: 340, minHeight: 480,
+    decorations: false, shadow: true, backgroundColor: '#121115', theme: 'dark' });
+  void w.once('tauri://destroyed', onclosed);
+  void w.once('tauri://error', onclosed);
+  return true;
+}
+export async function emitAll(event: string, payload?: unknown) {
+  if (!inTauri) return;
+  const { emit } = await import('@tauri-apps/api/event');
+  await emit(event, payload);
+}
+export async function listenAll<T>(event: string, f: (payload: T) => void): Promise<() => void> {
+  if (!inTauri) return () => {};
+  return listen<T>(event, (e) => f(e.payload));
+}
+export const isCelineWindow = typeof location !== 'undefined' && location.search.includes('celine');
