@@ -14,20 +14,59 @@ fn write_json<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
     storage::write_atomic(&dir.join(name), &serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?)
 }
 
-/// Where Medal keeps clips: the folder chosen in Classic, else the usual places.
-pub fn medal_folder() -> Option<PathBuf> {
+fn medal_candidates() -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(bytes) = std::fs::read(storage::data_dir().join("medal-folder.json")) {
-        if let Ok(p) = serde_json::from_slice::<PathBuf>(&bytes) { roots.push(p); }
-    }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
-        for f in ["Videos/Medal/Clips", "Videos/Medal", "Medal/Clips", "Medal", "Videos/Medal.tv", "Documents/Medal"] { roots.push(Path::new(&home).join(f)); }
+        for f in ["Videos/Medal/Clips", "Videos/Medal", "Movies/Medal", "Medal/Clips", "Medal", "Videos/Medal.tv", "Documents/Medal"] { roots.push(Path::new(&home).join(f)); }
     }
     for name in ["OneDrive", "OneDriveConsumer"] {
         if let Some(base) = std::env::var_os(name) { for d in ["Videos/Medal/Clips", "Videos/Medal"] { roots.push(Path::new(&base).join(d)); } }
     }
     for drive in ['C', 'D', 'E', 'F', 'G'] { for d in ["Medal/Clips", "Medal", "Videos/Medal"] { roots.push(format!("{drive}:/{d}").into()); } }
-    roots.into_iter().find(|p| p.is_dir())
+    roots
+}
+
+/// True when a folder (or its subfolders) holds at least one video.
+fn has_video(dir: &Path, depth: u32) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let mut subdirs = Vec::new();
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() { subdirs.push(p); } else if kind_of(&p) == Some("video") { return true; }
+    }
+    depth < 6 && subdirs.iter().any(|d| has_video(d, depth + 1))
+}
+
+/// Where Medal keeps clips: the folder chosen in Classic or Studio, else the
+/// first usual place that actually holds videos (as Classic looks).
+pub fn medal_folder() -> Option<PathBuf> {
+    if let Ok(bytes) = std::fs::read(storage::data_dir().join("medal-folder.json")) {
+        if let Ok(p) = serde_json::from_slice::<PathBuf>(&bytes) { if p.is_dir() { return Some(p); } }
+    }
+    let existing: Vec<PathBuf> = medal_candidates().into_iter().filter(|p| p.is_dir()).collect();
+    existing.iter().find(|p| has_video(p, 0)).cloned().or_else(|| existing.into_iter().next())
+}
+
+/// The game a Medal clip belongs to: its folder under Clips, else the name
+/// Medal puts before the date in flat folders ("MedalTVValorant2026…").
+fn game_for(relative: &Path, name: &str) -> String {
+    let mut parents = relative.parent().into_iter().flat_map(|p| p.iter()).filter_map(|p| p.to_str()).map(str::trim).filter(|p| !p.is_empty());
+    if let Some(first) = parents.next() {
+        if !["clips", "medal", "videos"].iter().any(|w| first.eq_ignore_ascii_case(w)) { return first.into(); }
+        if let Some(game) = parents.next() { return game.into(); }
+    }
+    let name = ["medaltv", "medal tv"].iter().find_map(|prefix| name.get(..prefix.len()).filter(|s| s.eq_ignore_ascii_case(prefix)).map(|_| &name[prefix.len()..]))
+        .unwrap_or(name).trim_start_matches([' ', '_', '-']);
+    if let Some(year) = name.as_bytes().windows(4).position(|w| (&w[..2] == b"19" || &w[..2] == b"20") && w[2..].iter().all(u8::is_ascii_digit)) {
+        let game = name[..year].trim_end_matches([' ', '_', '-']);
+        if game.len() > 1 && game.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            let mut spaced = String::new();
+            let mut lower = false;
+            for c in game.chars() { if lower && c.is_ascii_uppercase() { spaced.push(' '); } spaced.push(c); lower = c.is_ascii_lowercase(); }
+            return spaced;
+        }
+    }
+    String::new()
 }
 
 pub fn set_medal_folder(path: &Path) -> Result<(), String> { write_json("medal-folder.json", &path) }
@@ -65,7 +104,7 @@ pub struct Clip { pub path: String, pub name: String, pub game: String, pub kind
 
 fn kind_of(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    if import::VIDEO.contains(&ext.as_str()) { Some("video") }
+    if import::VIDEO.contains(&ext.as_str()) || ext == "m4v" { Some("video") }
     else if import::AUDIO.contains(&ext.as_str()) { Some("audio") }
     else if import::IMAGE.contains(&ext.as_str()) { Some("image") }
     else { None }
@@ -78,15 +117,13 @@ pub fn list(folder: &Path) -> Vec<Clip> {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for e in entries.flatten() {
             let path = e.path();
-            if path.is_dir() { if depth < 3 { walk(root, &path, depth + 1, out); } continue; }
+            if path.is_dir() { if depth < 6 { walk(root, &path, depth + 1, out); } continue; }
             let Some(kind) = kind_of(&path) else { continue };
             let meta = e.metadata().ok();
             let modified = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
             let rel = path.strip_prefix(root).unwrap_or(&path);
-            let game = rel.components().next().filter(|_| rel.components().count() > 1)
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .filter(|g| !["clips", "medal", "videos"].contains(&g.to_ascii_lowercase().as_str()))
-                .unwrap_or_default();
+            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let game = game_for(rel, &stem);
             out.push(Clip { path: path.display().to_string(), name: path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
                 game, kind, bytes: meta.map_or(0, |m| m.len()), modified });
         }

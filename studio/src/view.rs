@@ -24,6 +24,7 @@ pub struct ProjectView {
 #[derive(Serialize)]
 pub struct MediaItem {
     pub name: String,
+    pub path: String,
     pub kind: &'static str,
     /// The media color the egui editor shows, as `#rrggbb`.
     pub color: Option<String>,
@@ -71,7 +72,7 @@ impl ProjectView {
         let mut add = |path: &Path, name: &str, kind, color| {
             if seen.insert(path.to_path_buf()) {
                 let name = if name.trim().is_empty() { file_name(path) } else { name.to_owned() };
-                media.push(MediaItem { name, kind, color: hex(color) });
+                media.push(MediaItem { name, path: path.display().to_string(), kind, color: hex(color) });
             }
         };
         for clip in &project.clips {

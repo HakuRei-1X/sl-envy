@@ -12,7 +12,7 @@ use std::{
 };
 
 /// JPEG quality on FFmpeg's 2 (best) to 31 scale.
-const QUALITY: &str = "3";
+const QUALITY: &str = "2";
 
 /// Renders the picture at `at` seconds as a JPEG of about `width`×`height`.
 pub fn still_jpeg(project: &Project, width: u32, height: u32, at: f64) -> Result<Vec<u8>, String> {
@@ -104,7 +104,7 @@ impl Stream {
         } else {
             cmd.args(["-vsync", "0"]);
         }
-        cmd.args(["-pix_fmt", "yuvj420p", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "-"])
+        cmd.args(["-pix_fmt", "yuvj420p", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| format!("Could not start FFmpeg: {e}"))?;

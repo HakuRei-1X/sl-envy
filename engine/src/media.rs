@@ -12,10 +12,35 @@ pub fn ffmpeg_path() -> PathBuf {
             }
         }
     }
+    // The copy SL-Envy-Offline.exe unpacked (newest first), or one beside a
+    // sibling editor folder.
+    if let Some(found) = bundled_ffmpeg() { return found; }
     #[cfg(windows)]
     { PathBuf::from("ffmpeg.exe") }
     #[cfg(not(windows))]
     { PathBuf::from("ffmpeg") }
+}
+
+fn bundled_ffmpeg() -> Option<PathBuf> {
+    static FOUND: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            let mut extracted: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(local.join("SL Envy").join("Offline"))
+                .into_iter().flatten().flatten()
+                .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path())).collect();
+            extracted.sort_by(|a, b| b.0.cmp(&a.0));
+            dirs.extend(extracted.into_iter().map(|(_, p)| p));
+        }
+        if let Some(up) = std::env::current_exe().ok().and_then(|e| e.parent().and_then(|d| d.parent()).map(PathBuf::from)) {
+            dirs.extend(std::fs::read_dir(up).into_iter().flatten().flatten().map(|e| e.path()));
+        }
+        // Only when PATH has none: a bare name that resolves is preferred.
+        let on_path = std::process::Command::new(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }).arg("-version")
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok();
+        if on_path { return None; }
+        dirs.into_iter().map(|d| d.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" })).find(|p| p.is_file())
+    }).clone()
 }
 
 pub fn background_ffmpeg() -> Command {

@@ -11,6 +11,7 @@
     snap = true,
     snapBeats = false,
     onedit,
+    ondropfiles,
   }: {
     project: ProjectView | null;
     playhead: number;
@@ -19,7 +20,10 @@
     snap?: boolean;
     snapBeats?: boolean;
     onedit: (edit: Edit) => void;
+    ondropfiles?: (paths: string[], at: number) => void;
   } = $props();
+  let dropAt = $state<number | null>(null);
+  const dragged = (e: DragEvent) => e.dataTransfer?.types.includes('application/x-slenvy-paths');
 
   const RULER = 24;
   type Placed = { item: Item; row: number };
@@ -351,7 +355,10 @@
       <div class="head" style:height="{lane.height}px"><b>{lane.id}</b><span>{lane.name}</span></div>
     {/each}
   </div>
-  <div class="area" bind:clientWidth={width} bind:clientHeight={height}>
+  <div class="area" role="region" aria-label="Timeline drop area" bind:clientWidth={width} bind:clientHeight={height}
+    ondragover={(e) => { if (!dragged(e)) return; e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; dropAt = timeAt(e.offsetX); }}
+    ondragleave={() => (dropAt = null)}
+    ondrop={(e) => { if (!dragged(e)) return; e.preventDefault(); const paths = JSON.parse(e.dataTransfer!.getData('application/x-slenvy-paths') || '[]'); const at = timeAt(e.offsetX); dropAt = null; if (paths.length) ondropfiles?.(paths, at); }}>
     <canvas
       bind:this={canvas}
       style:cursor={hoverCursor}
@@ -362,11 +369,13 @@
       onpointercancel={up}
       onwheel={wheel}
     ></canvas>
-    {#if !project}<p class="empty">No project open</p>{/if}
+    {#if dropAt !== null}<div class="drop" style:left="{(dropAt - scroll) * pps}px"></div>{/if}
+    {#if !project}<p class="empty">{dropAt !== null ? 'Drop to start a project with this clip' : 'No project open'}</p>{/if}
   </div>
 </div>
 
 <style>
+  .drop { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--rose); box-shadow: 0 0 0 3px rgba(233, 162, 187, .25); pointer-events: none; }
   .timeline { flex: 1; min-height: 0; display: flex; overflow: hidden; }
   .heads { width: 110px; flex: none; background: var(--panel-2); border-right: 1px solid var(--hair); }
   .head { display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--hair); }

@@ -20,7 +20,7 @@ export type Edit =
   | { op: 'undo' } | { op: 'redo' };
 export interface DragRequest { item: ItemId; handle: Handle; delta: number; scale: number; snap: boolean; snap_beats: boolean; playhead: number; bypass: boolean }
 export interface DragResult { start: number; end: number; snapped: [number, string] | null }
-export interface MediaItem { name: string; kind: 'video' | 'audio' | 'image'; color: string | null }
+export interface MediaItem { name: string; path?: string; kind: 'video' | 'audio' | 'image'; color: string | null }
 export interface ProjectView {
   name: string; path: string; duration: number; fps: number; width: number; height: number;
   media: MediaItem[]; clips: Item[]; lyrics: Item[]; audio: Item[]; images: Item[]; effects: Item[]; beats: number[];

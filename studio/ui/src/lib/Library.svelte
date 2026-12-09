@@ -117,7 +117,7 @@
     {:else}
       <div class="grid">
         {#each shown as c (c.path)}
-          <button class="card" class:on={chosen.includes(c.path)} title={c.path} onclick={(e) => toggle(c.path, e)} ondblclick={() => add([c.path])} onmouseenter={() => hover(c)} onmouseleave={() => hover(null)}>
+          <button class="card" class:on={chosen.includes(c.path)} title={c.path} onclick={(e) => toggle(c.path, e)} ondblclick={() => add([c.path])} draggable="true" ondragstart={(e) => { const paths = chosen.includes(c.path) ? chosen : [c.path]; e.dataTransfer!.setData('application/x-slenvy-paths', JSON.stringify(paths)); e.dataTransfer!.effectAllowed = 'copy'; }} onmouseenter={() => hover(c)} onmouseleave={() => hover(null)}>
             <div class="poster">
               {#if thumbUrl(c.path)}<img src={thumbUrl(c.path)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />{/if}
               <span class="kind">{c.kind}</span>

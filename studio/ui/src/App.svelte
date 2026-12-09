@@ -2,11 +2,11 @@
   import Splash from './lib/Splash.svelte';
   import Library from './lib/Library.svelte';
   import FileMenu from './lib/FileMenu.svelte';
-  import { popOutCeline, emitAll, listenAll, onDropFiles, importSrt, exportSrt, importPaths, openAutosave, recentProjects, autosaves as listAutosaves, ago, type RecentProject, type Draft } from './lib/api';
+  import { thumbUrl, popOutCeline, emitAll, listenAll, onDropFiles, importSrt, exportSrt, importPaths, openAutosave, recentProjects, autosaves as listAutosaves, ago, type RecentProject, type Draft } from './lib/api';
   let splash = $state(true);
   // Title bar colour: light (default) stands out from the dark panels; dark is the old look.
-  let topbar = $state(localStorage.getItem('topbar') ?? 'light');
-  $effect(() => localStorage.setItem('topbar', topbar));
+  let topbar = $state(localStorage.getItem('topbar2') ?? 'dark');
+  $effect(() => localStorage.setItem('topbar2', topbar));
   import { onMount } from 'svelte';
   import { windowAction, edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
@@ -94,9 +94,9 @@
     }
   }
 
-  async function addPaths(paths: string[]) {
+  async function addPaths(paths: string[], at = playhead) {
     try {
-      const result = await importPaths(paths, playhead);
+      const result = await importPaths(paths, at);
       current = result.update;
       if (result.errors.length) say(`Couldn't add ${result.errors.join('; ')}`);
       else say(`Added ${result.added} clip${result.added === 1 ? '' : 's'} to the timeline`);
@@ -270,7 +270,7 @@
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status" data-tauri-drag-region>{current?.status ?? ''}</span>
     <div class="title" data-tauri-drag-region>{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="Sl-Envy Studio">Studio 0.9.10</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.11</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -304,8 +304,10 @@
       {:else if project}
         <div class="grid">
           {#each project.media as item, i (i)}
-            <div class="thumb">
+            <div class="thumb" role="listitem" draggable={!!item.path} title={item.path ? 'Drag onto the timeline' : item.name}
+              ondragstart={(e) => { if (item.path) { e.dataTransfer!.setData('application/x-slenvy-paths', JSON.stringify([item.path])); e.dataTransfer!.effectAllowed = 'copy'; } }}>
               <div class="swatch" style:background={kinds[item.kind]} style:box-shadow={item.color ? `inset 0 -3px 0 ${item.color}` : 'none'}>
+                {#if item.path && item.kind !== 'audio' && thumbUrl(item.path)}<img src={thumbUrl(item.path)} alt="" loading="lazy" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />{/if}
                 <span>{item.kind}</span>
               </div>
               <span class="name" title={item.name}>{item.name}</span>
@@ -359,7 +361,7 @@
       <button class="ib" disabled={!selected} title="Delete the selected item (Delete)" onclick={() => selected && change({ op: 'delete', item: selected })}>Delete</button>
       <span class="beats">{project?.beats.length ? `${project.beats.length} beats` : ''}</span>
     </div>
-    <Timeline {project} bind:playhead bind:selected {tool} {snap} {snapBeats} onedit={change} />
+    <Timeline {project} bind:playhead bind:selected {tool} {snap} {snapBeats} onedit={change} ondropfiles={(paths, at) => addPaths(paths, at)} />
     <nav class="pages" aria-label="Pages">
       <div class="seg" style:--i={pages.indexOf(page)} style:--n={pages.length}>
       <span class="thumb-slide" aria-hidden="true"></span>
@@ -398,7 +400,7 @@
   .top.light .win button { color: #3a3a3c; }
   .top.light .win button:hover { background: rgba(0, 0, 0, .07); color: #000; }
   .top.light .win .close:hover { background: #c42b3c; color: #fff; }
-  .top { height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; overflow: visible; }
+  .top { background: #2a2a2f; height: 44px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; overflow: visible; }
   .title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status { margin-left: 6px; color: var(--muted); font-size: 11px; }
   .sep { width: 1px; height: 18px; margin: 0 4px; background: #2c2c31; }
@@ -419,7 +421,9 @@
   .thumb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
   .thumb { transition: transform .18s ease; }
   .thumb:hover { transform: translateY(-2px); }
-  .swatch { aspect-ratio: 16 / 9; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .06); display: flex; align-items: flex-end; padding: 4px 6px; }
+  .swatch img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+  .swatch span { position: relative; text-shadow: 0 1px 2px #000; }
+  .swatch { position: relative; overflow: hidden; aspect-ratio: 16 / 9; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .06); display: flex; align-items: flex-end; padding: 4px 6px; }
   .swatch span { font-size: 10px; color: rgba(255, 255, 255, .45); text-transform: uppercase; letter-spacing: .06em; }
   .name { font-size: 11px; color: #bdbac0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .welcome { padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; color: var(--muted); line-height: 1.5; }
