@@ -398,7 +398,8 @@ enum Step {
     Seek(f64),
     NeedBeats,
     Look(&'static str),
-    NeonEdges,
+    NeonEdges { color: Option<&'static str>, rainbow: bool, pulse: bool },
+    Isolate(&'static str),
     Impact(&'static str, bool),
     VelocityRamp(f64),
     BeatCut(u8),
@@ -465,6 +466,13 @@ fn words(text: &str) -> Vec<String> {
 }
 
 fn has(text: &str, any: &[&str]) -> bool { any.iter().any(|k| text.contains(k)) }
+
+/// A color named in the request, as (name, hex), for neon edges and color isolation.
+fn color_named(text: &str) -> Option<(&'static str, &'static str)> {
+    const COLORS: [(&str, &str); 10] = [("red", "#e0102a"), ("pink", "#ff2fd0"), ("magenta", "#ff2fd0"), ("purple", "#9b30ff"),
+        ("blue", "#1e6bff"), ("cyan", "#00e5ff"), ("teal", "#00b3a4"), ("green", "#22dd55"), ("yellow", "#ffd400"), ("orange", "#ff7a00")];
+    text.split(|c: char| !c.is_alphanumeric()).find_map(|word| COLORS.iter().copied().find(|(name, _)| *name == word))
+}
 
 /// Times written as 00:08.2, 1:02, 8.2s, 8 seconds, 30-second.
 fn times(text: &str) -> Vec<f64> {
@@ -851,7 +859,23 @@ fn plan(t: &str, project: &Project, playhead: f64) -> Option<(Vec<Step>, f64, St
         (&["red and black", "red & black", "red black"][..], "Red & black"), (&["color pop", "colour pop", "keep only", "color isolation", "colour isolation", "one color"][..], "Color pop")] {
         if has(t, keys) && !has(t, &["text", "caption", "lyric"]) { steps.push(Step::Look(look)); summary.push(format!("{look} look")); break; }
     }
-    if has(t, &["neon edge", "neon outline", "glowing edges", "neon trace"]) { steps.push(Step::NeonEdges); summary.push("neon edges".into()); }
+    let named_color = color_named(t);
+    if has(t, &["neon edge", "neon outline", "glowing edges", "neon trace"]) {
+        let rainbow = has(t, &["rainbow", "cycling", "color cycle", "colour cycle"]);
+        let pulse = has(t, &["pulse", "on the beat", "on beat", "with the beat", "to the beat"]);
+        if pulse { steps.push(Step::NeedBeats); }
+        steps.push(Step::NeonEdges { color: named_color.map(|c| c.1), rainbow, pulse });
+        summary.push(format!("{}{}neon edges{}", named_color.map(|c| format!("{} ", c.0)).unwrap_or_default(),
+            if rainbow { "rainbow " } else { "" }, if pulse { " pulsing on the beat" } else { "" }));
+    }
+    if let Some((name, hex)) = named_color.filter(|_| has(t, &["keep only", "only the", "color pop", "colour pop", "isolate", "everything else gray", "everything else grey", "everything else black and white"])) {
+        steps.retain(|s| !matches!(s, Step::Look("Color pop")));
+        summary.retain(|s| s != "Color pop look");
+        steps.push(Step::Isolate(hex)); summary.push(format!("keep only {name}"));
+    }
+    if has(t, &["remove the grade", "reset the grade", "clear the grade", "clean look", "remove the look", "reset the look", "no grade"]) {
+        steps.push(Step::Look("Clean")); summary.push("clean grade".into());
+    }
     let beaty = has(t, &["on the beat", "on every beat", "on beat", "each beat", "to the beat", "with the beat"]);
     for (keys, name) in [(&["impact", "hit effect"][..], "Impact hit"), (&["flash"][..], "Flash"), (&["zoom punch", "punch zoom", "punch in", "zoom hit"][..], "Zoom punch"), (&["camera shake", "shake effect", "add shake", "screen shake"][..], "Shake")] {
         if has(t, keys) && !has(t, &["text", "caption"]) {
@@ -1469,7 +1493,8 @@ impl NativeEditor {
             Step::Seek(t) => (Worker::Timeline, format!("moving the playhead to {}", tc(*t)), Target::Time(*t)),
             Step::NeedBeats => (Worker::Audio, "finding the beats in the music".into(), Target::Control(Inspector::Edit, "Beats")),
             Step::Look(name) => (Worker::Captions, format!("grading with the {name} look"), Target::Control(Inspector::VideoFx, "Looks")),
-            Step::NeonEdges => (Worker::Captions, "tracing neon edges".into(), Target::Control(Inspector::VideoFx, "Neon edges")),
+            Step::NeonEdges { .. } => (Worker::Captions, "tracing neon edges".into(), Target::Control(Inspector::VideoFx, "Neon edges")),
+            Step::Isolate(_) => (Worker::Captions, "isolating one color".into(), Target::Control(Inspector::VideoFx, "Looks")),
             Step::Impact(name, beats) => (Worker::Timeline, format!("placing {}{}", name.to_lowercase(), if *beats { " on the beats" } else { "" }), Target::Control(Inspector::VideoFx, "Impacts")),
             Step::VelocityRamp(at) => (Worker::Timeline, format!("ramping speed around {}", tc(*at)), Target::Time(*at)),
             Step::BeatCut(_) => (Worker::Timeline, "lining the cuts up with the beat".into(), Target::None),
@@ -1854,9 +1879,21 @@ impl NativeEditor {
                 self.finish(entry, if id.is_some() { State::Proposed } else { State::Done }, format!("proposed the {name} look (grade sliders stay editable)"), Target::Control(Inspector::VideoFx, "Looks"));
                 if let Some(id) = id { self.link(entry, id, Some(self.playhead)); }
             }
-            Step::NeonEdges => {
+            Step::Isolate(hex) => {
                 let before = run.draft.clone();
-                run.draft.video_effects.edge_outline = true;
+                run.draft.video_effects.apply_look("Color pop");
+                run.draft.video_effects.isolate_color = hex.into();
+                let id = self.celine_propose(run.id, Worker::Captions, "Color pop", &before, &run.draft.clone(), vec![], self.playhead, Target::Control(Inspector::VideoFx, "Looks"));
+                self.finish(entry, if id.is_some() { State::Proposed } else { State::Done }, "proposed keeping one color and graying the rest", Target::Control(Inspector::VideoFx, "Looks"));
+                if let Some(id) = id { self.link(entry, id, Some(self.playhead)); }
+            }
+            Step::NeonEdges { color, rainbow, pulse } => {
+                let before = run.draft.clone();
+                let fx = &mut run.draft.video_effects;
+                fx.edge_outline = true;
+                if let Some(hex) = color { fx.neon_color = hex.into(); }
+                if rainbow { fx.neon_rainbow = true; }
+                if pulse && !crate::beats::timeline_beats(&run.draft).is_empty() { run.draft.video_effects.neon_pulse = run.draft.video_effects.neon_pulse.max(60.0); }
                 let id = self.celine_propose(run.id, Worker::Captions, "Neon edges", &before, &run.draft.clone(), vec![], self.playhead, Target::Control(Inspector::VideoFx, "Neon edges"));
                 self.finish(entry, if id.is_some() { State::Proposed } else { State::Done }, "proposed neon edges: wide, medium and core glow", Target::Control(Inspector::VideoFx, "Neon edges"));
                 if let Some(id) = id { self.link(entry, id, Some(self.playhead)); }
@@ -2283,7 +2320,10 @@ mod tests {
     fn research_effects_are_planned() {
         let mut p = Project::default();
         p.clips.push(clip(10.0));
-        for (text, expected) in [("give it a teal and orange look", Step::Look("Teal & orange")), ("add neon edges", Step::NeonEdges),
+        for (text, expected) in [("give it a teal and orange look", Step::Look("Teal & orange")), ("add neon edges", Step::NeonEdges { color: None, rainbow: false, pulse: false }),
+            ("blue neon edges that pulse on the beat", Step::NeonEdges { color: Some("#1e6bff"), rainbow: false, pulse: true }),
+            ("rainbow neon edges", Step::NeonEdges { color: None, rainbow: true, pulse: false }),
+            ("keep only the red, everything else gray", Step::Isolate("#e0102a")), ("remove the grade", Step::Look("Clean")),
             ("add a zoom punch on the beat", Step::Impact("Zoom punch", true)), ("cut to the beat", Step::BeatCut(1)),
             ("make the captions karaoke", Step::TextFx("Karaoke")), ("glitch the text", Step::TextFx("Glitch"))] {
             let Intent::Plan(steps, ..) = understand(text, &p, 2.0) else { panic!("{text}") };
