@@ -27,6 +27,8 @@ pub enum Edit {
     Look { key: String, value: serde_json::Value },
     /// New text for several lyric lines at once (timings stay).
     Texts { changes: Vec<(usize, String)> },
+    /// A project-wide tool: track switches, join, close gaps, bars, beat cuts.
+    Tool { name: String, #[serde(default)] at: f64, #[serde(default)] value: serde_json::Value },
     Undo,
     Redo,
 }
@@ -105,6 +107,50 @@ impl Session {
             }
             Edit::Look { key, value } => {
                 if !crate::inspect::set_look(p, &key, &value)? { return Ok(false); }
+            }
+            Edit::Tool { name, at, value } => {
+                let on = value.as_bool();
+                let flag = |f: &mut bool| -> bool { let next = on.unwrap_or(!*f); let changed = *f != next; *f = next; changed };
+                let changed = match name.as_str() {
+                    "show_video" => flag(&mut p.show_video),
+                    "mute_video" => flag(&mut p.mute_video),
+                    "show_audio" => flag(&mut p.show_audio),
+                    "mute_audio" => flag(&mut p.mute_audio),
+                    "show_lyrics" => flag(&mut p.show_lyrics),
+                    "lock_lyrics" => flag(&mut p.lock_lyrics),
+                    "show_images" => flag(&mut p.show_images),
+                    "show_adjustments" => flag(&mut p.show_adjustments),
+                    "mix_game_audio" => flag(&mut p.mix_game_audio),
+                    "join" => {
+                        let joined = p.clip_at(at).is_some_and(|(i, _)| p.join_next_clip(i));
+                        if !joined { return Err("Put the playhead on the first half of a split pair.".into()); }
+                        true
+                    }
+                    "close_gaps" => {
+                        let gaps = p.video_gaps();
+                        if gaps.is_empty() { return Err("There are no gaps between video clips.".into()); }
+                        p.close_gaps(&gaps, true);
+                        true
+                    }
+                    "bars" => {
+                        let full = p.full_duration();
+                        let start = at.min(full);
+                        let bars = crate::model::CinematicBars { height_pct: 10.0, start, end: (start + 3.0).min(full).max(start + 0.1), ..Default::default() };
+                        if p.bars.height_pct <= 0.0 { p.bars = bars; } else { p.cinematic_bars.push(bars); }
+                        true
+                    }
+                    "cut_beats" => {
+                        let every = value.as_u64().unwrap_or(1).max(1) as usize;
+                        if crate::beats::cut_on_beats(p, every, at) == 0 { return Err("No beats to cut on. Detect beats on the song first.".into()); }
+                        true
+                    }
+                    "snap_cuts" => {
+                        if crate::beats::snap_cuts_to_beats(p) == 0 { return Err("No cuts moved: no beats near them.".into()); }
+                        true
+                    }
+                    other => return Err(format!("Unknown tool {other}.")),
+                };
+                if !changed { return Ok(false); }
             }
             Edit::Texts { changes } => {
                 if p.lock_lyrics { return Err("The lyrics are locked.".into()); }

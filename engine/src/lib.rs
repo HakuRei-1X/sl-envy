@@ -28,5 +28,6 @@ pub mod session;
 pub mod slow;
 pub mod speech;
 pub mod srt;
+pub mod transcribe;
 pub mod storage;
 pub mod waveform;
