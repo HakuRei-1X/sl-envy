@@ -22,6 +22,20 @@ struct WaveFrame {
     tick: u64,
     opacity: f32,
     pixels_per_point: f32,
+    accent: Color32,
+}
+
+/// The facets take the theme accent: dark tones are the accent dimmed,
+/// highlights rise toward its readable (lighter) version.
+fn facet_color(accent: Color32, tone: usize) -> Color32 {
+    let k = (tone as f32 / 34.0).clamp(0.0, 1.0);
+    Color32::from_gray(8).lerp_to_gamma(accent, k * 0.55)
+}
+
+fn highlight_color(accent: Color32, level: usize) -> Color32 {
+    let k = level as f32 / HIGHLIGHT_LEVELS as f32;
+    let ink = crate::accent_ink();
+    Color32::from_gray(10).lerp_to_gamma(accent, (k * 1.6).min(1.0)).lerp_to_gamma(ink, ((k - 0.6) / 0.4).clamp(0.0, 1.0))
 }
 
 pub(crate) struct TimelineWave {
@@ -172,6 +186,7 @@ impl TimelineWave {
             tick: (self.elapsed.as_secs_f64() * 30.0) as u64,
             opacity,
             pixels_per_point: painter.ctx().pixels_per_point(),
+            accent: crate::accent(),
         };
         let painter = painter.with_clip_rect(rect);
         painter.rect_filled(rect, 0, Color32::from_gray(16).gamma_multiply(opacity));
@@ -182,7 +197,7 @@ impl TimelineWave {
         if let Some((cached, mesh)) = &self.drawing {
             if *cached == frame { return Arc::clone(mesh); }
         }
-        let WaveFrame { rect, tick, opacity, pixels_per_point } = frame;
+        let WaveFrame { rect, tick, opacity, pixels_per_point, accent } = frame;
         self.ensure_mesh(rect.size());
         let elapsed = tick as f64 / 30.0;
         let time = 0.43 + elapsed % CYCLE_SECONDS / CYCLE_SECONDS;
@@ -200,7 +215,7 @@ impl TimelineWave {
         let mut highlights = Vec::new();
         for facet in &self.facets {
             let base = mesh.vertices.len() as u32;
-            let color = Color32::from_gray(facet.tone as u8).gamma_multiply(opacity);
+            let color = facet_color(accent, facet.tone).gamma_multiply(opacity);
             for &index in &facet.vertices[..facet.corners] {
                 mesh.colored_vertex(self.animated_positions[index], color);
             }
@@ -229,8 +244,7 @@ impl TimelineWave {
         }
         highlights.sort_unstable_by_key(|(level, _)| *level);
         for (level, facet) in highlights {
-            let brightness = (level as f64 * 255.0 / HIGHLIGHT_LEVELS as f64).round() as u8;
-            outline(facet, Stroke::new(1.2_f32, Color32::from_gray(brightness).gamma_multiply(opacity)));
+            outline(facet, Stroke::new(1.2_f32, highlight_color(accent, level).gamma_multiply(opacity)));
         }
         let mesh = Arc::new(mesh);
         self.drawing = Some((frame, Arc::clone(&mesh)));
@@ -251,6 +265,7 @@ mod tests {
             tick: 0,
             opacity: 0.16,
             pixels_per_point: 1.0,
+            accent: Color32::from_rgb(110, 38, 61),
         };
         let first = wave.drawing(&ctx, frame);
         assert!(first.is_valid());
