@@ -227,7 +227,7 @@
       g.fillStyle = '#2f2f34';
       g.fillRect(Math.round(tx), 0, 1, RULER);
       g.fillStyle = '#a7a4ab';
-      g.fillText(shortTime(t), tx + 4, RULER / 2);
+      g.fillText(step < 1 ? `${shortTime(t)}.${Math.round((t % 1) * 10)}` : shortTime(t), tx + 4, RULER / 2);
     }
 
     // Playhead

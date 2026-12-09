@@ -16,6 +16,7 @@ export type Edit =
   | { op: 'delete'; item: ItemId }
   | { op: 'set'; item: ItemId; key: string; value: number | boolean | string }
   | { op: 'texts'; changes: [number, string][] }
+  | { op: 'look'; key: string; value: number | boolean | string }
   | { op: 'undo' } | { op: 'redo' };
 export interface DragRequest { item: ItemId; handle: Handle; delta: number; scale: number; snap: boolean; snap_beats: boolean; playhead: number; bypass: boolean }
 export interface DragResult { start: number; end: number; snapped: [number, string] | null }
@@ -33,6 +34,23 @@ export async function openProject(path?: string): Promise<Update | null> {
   return invoke<Update | null>('open_project', { path: path ?? null });
 }
 
+export async function newProject(): Promise<Update> {
+  if (!inTauri) { demo.project = { ...demoProject(), name: 'New project', clips: [], lyrics: [], audio: [], images: [], effects: [], media: [], beats: [], duration: 0 }; demo.past = []; demo.future = []; return demo.update('New project'); }
+  return invoke<Update>('new_project');
+}
+
+export async function importMedia(at: number): Promise<{ update: Update; added: number; errors: string[] } | null> {
+  if (!inTauri) {
+    const p = demo.project!;
+    const start = p.clips.length ? p.clips[p.clips.length - 1].end : 0;
+    p.clips.push({ id: { kind: 'clip', index: p.clips.length }, name: 'imported.mp4', start, end: start + 8, track: 0 });
+    p.media.push({ name: 'imported.mp4', kind: 'video', color: null });
+    p.duration = Math.max(p.duration, start + 8);
+    return { update: demo.update('Imported 1 file'), added: 1, errors: [] };
+  }
+  return invoke('import_media', { at });
+}
+
 export async function startupProject(): Promise<Update | null> {
   if (!inTauri) return null;
   return invoke<Update | null>('startup_project');
@@ -45,7 +63,7 @@ export async function edit(change: Edit): Promise<Update | null> {
 
 export type Control =
   | { type: 'number'; min: number; max: number; step: number; unit: string }
-  | { type: 'toggle' } | { type: 'text'; multiline: boolean } | { type: 'info' };
+  | { type: 'toggle' } | { type: 'text'; multiline: boolean } | { type: 'color' } | { type: 'info' };
 export interface Property { key: string; label: string; section: string; control: Control; value: number | boolean | string }
 export interface Inspection { title: string; kind: string; properties: Property[] }
 
@@ -127,6 +145,33 @@ export async function lyricCheck(match: LyricMatch): Promise<{ check: { correcti
     return { check: { corrections, match_ratio: 0.9 }, published };
   }
   return invoke('lyric_check', { plain: match.plain, synced: match.synced });
+}
+
+export interface ExportEvent { progress: number | null; done: string | null; error: string | null; cancelled: boolean }
+export async function exportVideo(platform: string, quality: string): Promise<string | null> {
+  if (!inTauri) {
+    let p = 0;
+    const t = setInterval(() => {
+      p = Math.min(1, p + 0.1);
+      exportListeners.forEach((f) => f(p >= 1 ? { progress: 1, done: 'C:/Videos/Nightfall Edit.mp4', error: null, cancelled: false } : { progress: p, done: null, error: null, cancelled: false }));
+      if (p >= 1) clearInterval(t);
+    }, 150);
+    return 'C:/Videos/Nightfall Edit.mp4';
+  }
+  return invoke<string | null>('export_video', { platform, quality });
+}
+const exportListeners: ((e: ExportEvent) => void)[] = [];
+export function onExport(f: (e: ExportEvent) => void) {
+  if (!inTauri) { exportListeners.push(f); return () => exportListeners.splice(exportListeners.indexOf(f), 1); }
+  const stop = listen<ExportEvent>('export', (e) => f(e.payload));
+  return () => { stop.then((u) => u()); };
+}
+export async function cancelExport() { if (inTauri) await invoke('cancel_export'); }
+export async function reveal(path: string) { if (inTauri) await invoke('reveal', { path }); }
+
+export async function look(): Promise<Inspection> {
+  if (!inTauri) return demo.look();
+  return invoke<Inspection>('look');
 }
 
 export async function drag(request: DragRequest): Promise<DragResult> {
@@ -228,6 +273,18 @@ const demo = {
       { key: 'file', label: 'File', section: 'Source', control: { type: 'info' }, value: item.name },
     ] };
   },
+  looks: { 'style.size': 64, 'style.bold': true, 'style.italic': false, 'style.uppercase': true, 'style.text_color': '#ffffff', 'style.outline': 3, 'style.outline_color': '#000000', 'fx.contrast': 100, 'fx.saturation': 100, 'fx.brightness': 0 } as Record<string, number | boolean | string>,
+  look(): Inspection {
+    const v = this.looks;
+    const n = (key: string, label: string, section: string, min: number, max: number, unit = ''): Property => ({ key, label, section, control: { type: 'number', min, max, step: 1, unit }, value: v[key] });
+    const t = (key: string, label: string, section: string): Property => ({ key, label, section, control: { type: 'toggle' }, value: v[key] });
+    const c = (key: string, label: string, section: string): Property => ({ key, label, section, control: { type: 'color' }, value: v[key] });
+    return { title: 'Look', kind: 'Look', properties: [
+      n('style.size', 'Size', 'Captions', 6, 320, 'px'), t('style.bold', 'Bold', 'Captions'), t('style.italic', 'Italic', 'Captions'), t('style.uppercase', 'Uppercase', 'Captions'),
+      c('style.text_color', 'Text color', 'Captions'), n('style.outline', 'Outline', 'Outline & shadow', 0, 30, 'px'), c('style.outline_color', 'Outline color', 'Outline & shadow'),
+      n('fx.brightness', 'Brightness', 'Color', -50, 50), n('fx.contrast', 'Contrast', 'Color', 50, 200, '%'), n('fx.saturation', 'Saturation', 'Color', 0, 300, '%'),
+    ] };
+  },
   drag(r: DragRequest): DragResult {
     const item = this.list(r.item.kind)[r.item.index];
     const len = item.end - item.start;
@@ -249,6 +306,7 @@ const demo = {
     this.future = [];
     if (change.op === 'times') Object.assign(this.list(change.item.kind)[change.item.index], { start: change.start, end: change.end });
     if (change.op === 'delete') this.list(change.item.kind).splice(change.item.index, 1);
+    if (change.op === 'look') this.looks[change.key] = change.value;
     if (change.op === 'texts') for (const [i, text] of change.changes) p.lyrics[i].name = text;
     if (change.op === 'set') {
       const item = this.list(change.item.kind)[change.item.index];

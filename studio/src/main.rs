@@ -2,6 +2,7 @@
 //! Sl-Envy Studio: the Tauri front end. The page asks for things through
 //! commands; pictures come back over the `slenvy://` protocol.
 mod celine;
+mod deliver;
 mod edit;
 mod frames;
 mod player;
@@ -21,6 +22,7 @@ struct App {
     /// Decoded waveforms by source file; None when a file has no sound.
     waves: Mutex<HashMap<PathBuf, Option<Arc<Wave>>>>,
     drafts: celine::Drafts,
+    deliver: deliver::Deliver,
 }
 
 fn with_session<T>(app: &App, f: impl FnOnce(&mut Session) -> Result<T, String>) -> Result<T, String> {
@@ -45,6 +47,38 @@ fn open_project(app: State<'_, App>, path: Option<String>) -> Result<Option<Upda
     app.frames.set_project(session.project.clone());
     *app.session.lock().unwrap() = Some(session);
     Ok(Some(opened))
+}
+
+/// Starts a new, empty project.
+#[tauri::command]
+fn new_project(app: State<'_, App>) -> Update {
+    let session = Session::new_project();
+    let opened = update(&session);
+    app.player.pause();
+    app.player.set_project(&session.project);
+    app.frames.set_project(session.project.clone());
+    *app.session.lock().unwrap() = Some(session);
+    opened
+}
+
+/// Picks videos, sounds or pictures and adds them (sounds and pictures at
+/// the playhead). Returns the new project and any files that failed.
+#[tauri::command]
+async fn import_media(app: State<'_, App>, at: f64) -> Result<Option<serde_json::Value>, String> {
+    use sl_envy_engine::import;
+    if app.session.lock().unwrap().is_none() { return Err("Open or start a project first.".into()); }
+    let all: Vec<&str> = [import::VIDEO, import::AUDIO, import::IMAGE].concat();
+    let Some(paths) = rfd::AsyncFileDialog::new().add_filter("Media", &all).add_filter("Video", import::VIDEO)
+        .add_filter("Audio", import::AUDIO).add_filter("Pictures", import::IMAGE).pick_files().await else { return Ok(None) };
+    let paths: Vec<PathBuf> = paths.into_iter().map(|f| f.path().to_path_buf()).collect();
+    let (items, errors) = tauri::async_runtime::spawn_blocking(move || import::prepare(&paths, at)).await.map_err(|e| e.to_string())?;
+    with_session(&app, |session| {
+        let added = session.import(items);
+        app.player.pause();
+        app.player.set_project(&session.project);
+        app.frames.set_project(session.project.clone());
+        Ok(Some(serde_json::json!({ "update": update(session), "added": added, "errors": errors })))
+    })
 }
 
 /// The project named on the command line, if any (double-clicked .json files).
@@ -168,6 +202,35 @@ fn lyric_check(app: State<'_, App>, plain: Option<String>, synced: Option<String
     Ok(serde_json::json!({ "check": check, "published": published }))
 }
 
+/// Asks where to save, then exports to MP4. Progress comes as `export` events.
+#[tauri::command]
+fn export_video(handle: tauri::AppHandle, app: State<'_, App>, platform: String, quality: String) -> Result<Option<String>, String> {
+    let project = with_session(&app, |s| Ok(s.project.clone()))?;
+    let name = if project.name.trim().is_empty() { "Sl-Envy export".to_owned() } else { project.name.clone() };
+    let Some(path) = rfd::FileDialog::new().add_filter("MP4", &["mp4"]).set_file_name(format!("{name}.mp4")).save_file() else { return Ok(None) };
+    app.player.pause();
+    app.deliver.start(handle, project, path.clone(), deliver::settings(&platform, &quality))?;
+    Ok(Some(path.display().to_string()))
+}
+
+#[tauri::command]
+fn cancel_export(app: State<'_, App>) { app.deliver.cancel(); }
+
+/// Shows an exported file in Explorer.
+#[tauri::command]
+fn reveal(path: String) {
+    #[cfg(windows)]
+    { let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn(); }
+    #[cfg(not(windows))]
+    { let _ = path; }
+}
+
+/// The Look page's settings for the whole video.
+#[tauri::command]
+fn look(app: State<'_, App>) -> Result<sl_envy_engine::inspect::Inspection, String> {
+    with_session(&app, |s| Ok(sl_envy_engine::inspect::look(&s.project)))
+}
+
 /// Applies an edit and returns the new project, or None when nothing changed.
 #[tauri::command]
 fn edit(app: State<'_, App>, edit: Edit) -> Result<Option<Update>, String> {
@@ -221,6 +284,7 @@ fn main() {
                 player: Player::start(handle),
                 waves: Mutex::default(),
                 drafts: celine::Drafts::default(),
+                deliver: deliver::Deliver::default(),
             });
             Ok(())
         })
@@ -237,7 +301,7 @@ fn main() {
                 None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, lyric_guess, lyric_search, lyric_check, save, play, pause])
+        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, new_project, import_media, lyric_guess, lyric_search, lyric_check, export_video, cancel_export, reveal, look, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }

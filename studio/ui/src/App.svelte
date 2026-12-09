@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { edit as applyEdit, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
+  import { edit as applyEdit, importMedia, newProject, onFrame, onNotice, onStopped, openProject, pause as pausePlayback, play as startPlayback, save as saveProject, startupProject, type Edit, type ItemId, type ProjectView, type Update } from './lib/api';
   import Viewer from './lib/Viewer.svelte';
   import Timeline from './lib/Timeline.svelte';
   import Celine from './lib/Celine.svelte';
   import Inspector from './lib/Inspector.svelte';
   import Lyrics from './lib/Lyrics.svelte';
+  import Deliver from './lib/Deliver.svelte';
+  import Look from './lib/Look.svelte';
   import Palette, { type Action } from './lib/Palette.svelte';
   import { timecode } from './lib/time';
 
@@ -54,6 +56,26 @@
     noticeTimer = setTimeout(() => (notice = null), 4000);
   }
 
+  async function fresh() {
+    await stop();
+    current = await newProject();
+    playhead = 0;
+    selected = null;
+  }
+
+  async function addMedia() {
+    if (!current) await fresh();
+    try {
+      const result = await importMedia(playhead);
+      if (!result) return;
+      current = result.update;
+      if (result.errors.length) say(`Couldn't add ${result.errors.join('; ')}`);
+      else say(`Added ${result.added} file${result.added === 1 ? '' : 's'}`);
+    } catch (error) {
+      say(String(error));
+    }
+  }
+
   async function open(path?: string) {
     try {
       await stop();
@@ -93,7 +115,7 @@
   }
 
   function pick(name: string) {
-    if (name === 'Edit' || name === 'Lyrics') { page = name; return; }
+    if (name === 'Edit' || name === 'Lyrics' || name === 'Deliver' || name === 'Look' || name === 'Media') { page = name; return; }
     say(`The ${name} page moves over in a later phase. Use the current editor for it for now.`);
   }
 
@@ -116,6 +138,7 @@
       return;
     }
     if (event.ctrlKey && k === 'o') { event.preventDefault(); open(); }
+    else if (event.ctrlKey && k === 'i') { event.preventDefault(); addMedia(); }
     else if (event.ctrlKey && k === 's') { event.preventDefault(); save(event.shiftKey); }
     else if (event.ctrlKey && (k === 'y' || (k === 'z' && event.shiftKey))) { event.preventDefault(); change({ op: 'redo' }); }
     else if (event.ctrlKey && k === 'z') { event.preventDefault(); change({ op: 'undo' }); }
@@ -147,7 +170,9 @@
   });
 
   const actions = $derived<Action[]>([
+    { name: 'New project', detail: 'Start an empty project', run: fresh },
     { name: 'Open project', detail: 'Load a saved project', keys: 'Ctrl+O', run: () => open() },
+    { name: 'Import media', detail: 'Add videos, sounds or pictures', keys: 'Ctrl+I', run: addMedia },
     { name: 'Save project', detail: 'Save the current edit', keys: 'Ctrl+S', enabled: !!project, run: () => save() },
     { name: 'Save as', detail: 'Save to a new file', keys: 'Ctrl+Shift+S', enabled: !!project, run: () => save(true) },
     { name: 'Undo edit', detail: 'Restore the previous state', keys: 'Ctrl+Z', enabled: !!current?.can_undo, run: () => change({ op: 'undo' }) },
@@ -173,14 +198,15 @@
 
 <div class="app">
   <header class="top">
-    <button class="ib on">Media Pool</button>
+    <button class="ib" onclick={fresh}>New</button>
     <button class="ib" onclick={() => open()}>Open…</button>
+    <button class="ib" onclick={addMedia}>Import…</button>
     <button class="ib" onclick={() => save()} disabled={!project}>Save</button>
     <button class="ib" aria-label="Undo" title="Undo (Ctrl+Z)" onclick={() => change({ op: 'undo' })} disabled={!current?.can_undo}>↶</button>
     <button class="ib" aria-label="Redo" title="Redo (Ctrl+Y)" onclick={() => change({ op: 'redo' })} disabled={!current?.can_redo}>↷</button>
     <span class="status">{current?.status ?? ''}</span>
     <div class="title">{project?.name ?? 'Sl-Envy Studio'}</div>
-    <span class="badge" title="This is the new editor in progress. The current editor stays the default.">Preview build</span>
+    <span class="badge" title="Sl-Envy Studio">Studio 0.9.4</span>
     <button class="ib" title="Search actions (Ctrl+K)" onclick={() => (searching = true)}>Search</button>
     <button class="ib" class:on={side === 'inspector'} aria-pressed={side === 'inspector'} title="Inspector (I)" onclick={() => showSide('inspector')}>Inspector</button>
     <button class="celine-toggle" class:on={side === 'celine'} onclick={() => showSide('celine')} aria-pressed={side === 'celine'}>
@@ -191,10 +217,19 @@
   <div class="upper">
     {#if page === 'Lyrics' && project}
     <Lyrics {project} bind:playhead bind:selected onedit={change} />
+    {:else if page === 'Look' && project}
+    <Look {project} onedit={change} />
+    {:else if page === 'Deliver' && project}
+    <Deliver {project} />
     {:else}
-    <section class="pool" aria-label="Media pool">
-      <div class="bar"><span>Media</span><span>{project ? `${project.media.length} items` : ''}</span></div>
-      {#if project}
+    <section class="pool" class:wide={page === 'Media'} aria-label="Media pool">
+      <div class="bar"><span>Media</span><span class="poolbar">{project ? `${project.media.length} items` : ''}{#if project}<button class="ib" onclick={addMedia} title="Import videos, sounds or pictures (Ctrl+I)">+ Import</button>{/if}</span></div>
+      {#if project && !project.media.length}
+        <div class="welcome">
+          <p>Add videos, a song or pictures to start. Sounds and pictures land at the playhead.</p>
+          <button class="primary" onclick={addMedia}>Import media…</button>
+        </div>
+      {:else if project}
         <div class="grid">
           {#each project.media as item, i (i)}
             <div class="thumb">
@@ -207,8 +242,11 @@
         </div>
       {:else}
         <div class="welcome">
-          <p>Open a project you saved in the current editor. Both editors use the same project files.</p>
-          <button class="primary" onclick={() => open()}>Open project…</button>
+          <p>Start a new project, or open one you saved. Studio and Classic use the same project files.</p>
+          <div class="starts">
+            <button class="primary" onclick={fresh}>New project</button>
+            <button class="secondary" onclick={() => open()}>Open project…</button>
+          </div>
         </div>
       {/if}
     </section>
@@ -266,6 +304,8 @@
   .bar strong { color: var(--text); font-weight: 600; }
   .tc { color: var(--soft); }
 
+  .pool.wide { width: 620px; }
+  .pool.wide .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .pool { width: 360px; flex: none; background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
   .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px; overflow-y: auto; align-content: start; }
   .thumb { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -274,6 +314,9 @@
   .name { font-size: 11px; color: #bdbac0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .welcome { padding: 20px 16px; display: flex; flex-direction: column; gap: 12px; color: var(--muted); line-height: 1.5; }
   .welcome p { margin: 0; }
+  .starts { display: flex; gap: 8px; }
+  .secondary { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid #3a3a40; background: transparent; color: var(--soft); }
+  .poolbar { display: flex; align-items: center; gap: 8px; }
   .primary { align-self: flex-start; height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--wine); color: #fff; font-weight: 600; }
 
   .monitor { flex: 1; min-width: 0; background: var(--panel); display: flex; flex-direction: column; }

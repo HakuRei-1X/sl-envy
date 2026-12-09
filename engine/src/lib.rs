@@ -10,6 +10,7 @@ pub mod effects;
 pub mod encoding;
 pub mod export;
 pub mod fonts;
+pub mod import;
 pub mod inspect;
 pub mod items;
 pub mod keyframe;

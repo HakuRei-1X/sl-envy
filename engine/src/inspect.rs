@@ -10,6 +10,8 @@ pub enum Control {
     Number { min: f64, max: f64, step: f64, unit: &'static str },
     Toggle,
     Text { multiline: bool },
+    /// `#rrggbb`
+    Color,
     /// Shown, not edited.
     Info,
 }
@@ -200,6 +202,61 @@ pub fn set(p: &mut Project, change: &SetProperty) -> Result<bool, String> {
     Ok(serde_json::to_vec(&*p).unwrap_or_default() != before)
 }
 
+fn color(key: &'static str, label: &'static str, section: &'static str, value: &str) -> Property {
+    Property { key, label, section, control: Control::Color, value: json!(value) }
+}
+
+/// The Look page: caption style and the picture's color, for the whole video.
+pub fn look(p: &Project) -> Inspection {
+    let s = &p.style;
+    let v = &p.video_effects;
+    Inspection { title: "Look".into(), kind: "Look", properties: vec![
+        number("style.size", "Size", "Captions", f64::from(s.size), 6.0, 320.0, 1.0, "px"),
+        toggle("style.bold", "Bold", "Captions", s.bold),
+        toggle("style.italic", "Italic", "Captions", s.italic),
+        toggle("style.uppercase", "Uppercase", "Captions", s.uppercase),
+        color("style.text_color", "Text color", "Captions", &s.text_color),
+        number("style.margin", "Distance from edge", "Captions", f64::from(s.margin), 0.0, 30.0, 0.5, "%"),
+        number("style.outline", "Outline", "Outline & shadow", f64::from(s.outline), 0.0, 30.0, 0.5, "px"),
+        color("style.outline_color", "Outline color", "Outline & shadow", &s.outline_color),
+        number("style.shadow", "Shadow", "Outline & shadow", f64::from(s.shadow), 0.0, 8.0, 0.1, ""),
+        toggle("style.glow", "Glow", "Glow", s.glow),
+        number("style.glow_size", "Glow size", "Glow", f64::from(s.glow_size), 0.0, 20.0, 0.5, ""),
+        color("style.glow_color", "Glow color", "Glow", &s.glow_color),
+        number("fx.brightness", "Brightness", "Color", v.brightness, -50.0, 50.0, 1.0, ""),
+        number("fx.contrast", "Contrast", "Color", v.contrast, 50.0, 200.0, 1.0, "%"),
+        number("fx.saturation", "Saturation", "Color", v.saturation, 0.0, 300.0, 1.0, "%"),
+        number("fx.vibrance", "Vibrance", "Color", v.vibrance, 0.0, 100.0, 1.0, ""),
+        number("fx.temperature", "Temperature", "Color", v.temperature, -100.0, 100.0, 1.0, ""),
+        number("fx.tint", "Tint", "Color", v.tint, -100.0, 100.0, 1.0, ""),
+        number("fx.hue", "Hue", "Color", v.hue, -180.0, 180.0, 1.0, "°"),
+        number("fx.blur", "Blur", "Color", v.blur, 0.0, 20.0, 0.5, ""),
+    ] }
+}
+
+/// Applies one Look change. Caption settings go through the same checks
+/// Céline's edits use.
+pub fn set_look(p: &mut Project, key: &str, value: &Value) -> Result<bool, String> {
+    let shown = look(p);
+    let property = shown.properties.iter().find(|x| x.key == key).ok_or_else(|| format!("Unknown setting {key}."))?;
+    let before = serde_json::to_vec(&*p).unwrap_or_default();
+    if let Some(field) = key.strip_prefix("style.") {
+        if p.lock_lyrics { return Err("The lyrics are locked.".into()); }
+        let raw = match value { Value::String(s) => s.clone(), Value::Bool(b) => b.to_string(), Value::Number(n) => n.to_string(), _ => return Err("Unexpected value.".into()) };
+        crate::assistant::set_lyric_style(p, field, &raw)?;
+    } else if let Some(field) = key.strip_prefix("fx.") {
+        let Control::Number { min, max, .. } = property.control else { unreachable!() };
+        let n = value.as_f64().filter(|n| n.is_finite()).ok_or("Expected a number.")?.clamp(min, max);
+        let v = &mut p.video_effects;
+        match field {
+            "brightness" => v.brightness = n, "contrast" => v.contrast = n, "saturation" => v.saturation = n,
+            "vibrance" => v.vibrance = n, "temperature" => v.temperature = n, "tint" => v.tint = n,
+            "hue" => v.hue = n, "blur" => v.blur = n, _ => unreachable!(),
+        }
+    }
+    Ok(serde_json::to_vec(&*p).unwrap_or_default() != before)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +280,19 @@ mod tests {
         let line = inspect(&p, Item::Lyric(0)).unwrap();
         assert_eq!(line.properties[0].value, json!("hello"));
         assert!(inspect(&p, Item::Lyric(5)).is_none());
+    }
+
+    #[test]
+    fn look_sets_caption_style_and_color() {
+        let mut p = project();
+        assert!(set_look(&mut p, "style.size", &json!(80)).unwrap());
+        assert_eq!(p.style.size, 80.0);
+        let bold = !p.style.bold;
+        assert!(set_look(&mut p, "style.bold", &json!(bold)).unwrap());
+        assert!(set_look(&mut p, "style.text_color", &json!("#ff0000")).unwrap());
+        assert!(set_look(&mut p, "style.text_color", &json!("red")).is_err());
+        assert!(set_look(&mut p, "fx.saturation", &json!(999)).unwrap());
+        assert_eq!(p.video_effects.saturation, 300.0);
     }
 
     #[test]

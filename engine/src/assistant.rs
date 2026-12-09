@@ -179,7 +179,7 @@ pub struct Answer {
     pub drafts: Vec<Draft>,
 }
 
-fn set_lyric_style(p: &mut Project, field: &str, raw: &str) -> Result<(), String> {
+pub fn set_lyric_style(p: &mut Project, field: &str, raw: &str) -> Result<(), String> {
     use serde_json::{json, Value};
     let invalid = || format!("Invalid value for {field}: {raw}");
     let parse = || serde_json::from_str::<Value>(raw).map_err(|_| invalid());

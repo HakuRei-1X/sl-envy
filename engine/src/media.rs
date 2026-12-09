@@ -4,7 +4,8 @@ use std::{path::{Path,PathBuf}, process::Command};
 pub fn ffmpeg_path() -> PathBuf {
     // A copied ffmpeg.exe next to the compiled application takes priority over PATH.
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+        // Beside the exe, then one folder up (Studio can sit in a subfolder).
+        for dir in exe.parent().into_iter().chain(exe.parent().and_then(|d| d.parent())) {
             for candidate in ["ffmpeg.exe", "ffmpeg"] {
                 let local = dir.join(candidate);
                 if local.is_file() { return local; }

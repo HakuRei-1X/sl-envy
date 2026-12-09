@@ -23,6 +23,8 @@ pub enum Edit {
     Delete { item: Item },
     /// One inspector change: see `inspect::set`.
     Set { item: Item, key: String, value: serde_json::Value },
+    /// A Look page change: see `inspect::set_look`.
+    Look { key: String, value: serde_json::Value },
     /// New text for several lyric lines at once (timings stay).
     Texts { changes: Vec<(usize, String)> },
     Undo,
@@ -101,6 +103,9 @@ impl Session {
             Edit::Set { item, key, value } => {
                 if !crate::inspect::set(p, &crate::inspect::SetProperty { item, key, value })? { return Ok(false); }
             }
+            Edit::Look { key, value } => {
+                if !crate::inspect::set_look(p, &key, &value)? { return Ok(false); }
+            }
             Edit::Texts { changes } => {
                 if p.lock_lyrics { return Err("The lyrics are locked.".into()); }
                 let mut changed = false;
@@ -132,6 +137,21 @@ impl Session {
         self.history.changed(&self.project, false);
         let _ = self.history.sync(false);
         Ok(true)
+    }
+
+    /// A new, empty project that hasn't been saved yet.
+    pub fn new_project() -> Self {
+        let project = Project { name: "New project".into(), ..Project::default() };
+        Session { history: History::new(&project), project, path: None }
+    }
+
+    /// Adds imported files as one undoable step.
+    pub fn import(&mut self, items: Vec<crate::import::Imported>) -> usize {
+        if items.is_empty() { return 0; }
+        let mut project = self.project.clone();
+        let added = crate::import::add(&mut project, items);
+        self.adopt(project);
+        added
     }
 
     /// Replaces the project with an edited copy (a draft the user kept), as
