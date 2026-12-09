@@ -15,6 +15,7 @@ export type Edit =
   | { op: 'split'; at: number; snap_beats: boolean }
   | { op: 'delete'; item: ItemId }
   | { op: 'set'; item: ItemId; key: string; value: number | boolean | string }
+  | { op: 'texts'; changes: [number, string][] }
   | { op: 'undo' } | { op: 'redo' };
 export interface DragRequest { item: ItemId; handle: Handle; delta: number; scale: number; snap: boolean; snap_beats: boolean; playhead: number; bypass: boolean }
 export interface DragResult { start: number; end: number; snapped: [number, string] | null }
@@ -98,6 +99,34 @@ export async function previewDraft(index: number | null): Promise<void> {
 export async function keepDraft(index: number): Promise<Update> {
   if (!inTauri) return demo.update('Kept a draft from Céline');
   return invoke<Update>('keep_draft', { index });
+}
+
+export interface SongQuery { artist: string; title: string }
+export interface LyricMatch { id: number; title: string; artist: string; album: string | null; duration: number | null; plain: string | null; synced: string | null }
+export interface Correction { index: number; before: string; after: string }
+
+export async function lyricGuess(): Promise<{ query: SongQuery; seconds: number | null }> {
+  if (!inTauri) return { query: { artist: 'Nightfall', title: 'Afterglow' }, seconds: 45 };
+  return invoke('lyric_guess');
+}
+export async function lyricSearch(query: string, title: string, seconds: number | null): Promise<{ found: LyricMatch[]; best: number | null }> {
+  if (!inTauri) {
+    await new Promise((r) => setTimeout(r, 400));
+    const plain = 'Follow the light\nInto the afterglow\nWe were never alone';
+    return { found: [
+      { id: 1, title: 'Afterglow', artist: 'Nightfall', album: 'Night Songs', duration: 44, plain, synced: null },
+      { id: 2, title: 'Afterglow (Live)', artist: 'Nightfall', album: null, duration: 230, plain, synced: null }], best: 0 };
+  }
+  return invoke('lyric_search', { query, title, seconds });
+}
+export async function lyricCheck(match: LyricMatch): Promise<{ check: { corrections: Correction[]; match_ratio: number }; published: string[] }> {
+  if (!inTauri) {
+    const published = (match.plain ?? '').split('\n');
+    const lines = demo.project!.lyrics.map((l) => l.name);
+    const corrections = lines.map((before, index) => ({ index, before, after: published[index] ?? before })).filter((c) => c.after !== c.before);
+    return { check: { corrections, match_ratio: 0.9 }, published };
+  }
+  return invoke('lyric_check', { plain: match.plain, synced: match.synced });
 }
 
 export async function drag(request: DragRequest): Promise<DragResult> {
@@ -220,6 +249,7 @@ const demo = {
     this.future = [];
     if (change.op === 'times') Object.assign(this.list(change.item.kind)[change.item.index], { start: change.start, end: change.end });
     if (change.op === 'delete') this.list(change.item.kind).splice(change.item.index, 1);
+    if (change.op === 'texts') for (const [i, text] of change.changes) p.lyrics[i].name = text;
     if (change.op === 'set') {
       const item = this.list(change.item.kind)[change.item.index];
       if (change.key === 'text' || change.key === 'name') item.name = String(change.value);

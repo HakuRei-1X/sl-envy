@@ -5,6 +5,7 @@
   import Timeline from './lib/Timeline.svelte';
   import Celine from './lib/Celine.svelte';
   import Inspector from './lib/Inspector.svelte';
+  import Lyrics from './lib/Lyrics.svelte';
   import Palette, { type Action } from './lib/Palette.svelte';
   import { timecode } from './lib/time';
 
@@ -92,7 +93,7 @@
   }
 
   function pick(name: string) {
-    if (name === 'Edit') { page = name; return; }
+    if (name === 'Edit' || name === 'Lyrics') { page = name; return; }
     say(`The ${name} page moves over in a later phase. Use the current editor for it for now.`);
   }
 
@@ -188,6 +189,9 @@
   </header>
 
   <div class="upper">
+    {#if page === 'Lyrics' && project}
+    <Lyrics {project} bind:playhead bind:selected onedit={change} />
+    {:else}
     <section class="pool" aria-label="Media pool">
       <div class="bar"><span>Media</span><span>{project ? `${project.media.length} items` : ''}</span></div>
       {#if project}
@@ -208,6 +212,7 @@
         </div>
       {/if}
     </section>
+    {/if}
 
     <section class="monitor" aria-label="Viewer">
       <div class="bar"><strong>{project ? `Timeline · ${project.name}` : 'Viewer'}</strong><span class="mono tc">{timecode(playhead, project?.fps ?? 30)}</span></div>

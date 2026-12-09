@@ -23,6 +23,8 @@ pub enum Edit {
     Delete { item: Item },
     /// One inspector change: see `inspect::set`.
     Set { item: Item, key: String, value: serde_json::Value },
+    /// New text for several lyric lines at once (timings stay).
+    Texts { changes: Vec<(usize, String)> },
     Undo,
     Redo,
 }
@@ -98,6 +100,15 @@ impl Session {
             }
             Edit::Set { item, key, value } => {
                 if !crate::inspect::set(p, &crate::inspect::SetProperty { item, key, value })? { return Ok(false); }
+            }
+            Edit::Texts { changes } => {
+                if p.lock_lyrics { return Err("The lyrics are locked.".into()); }
+                let mut changed = false;
+                for (index, text) in changes {
+                    let Some(line) = p.lyrics.get_mut(index) else { return Err("A lyric line is gone. Check again.".into()) };
+                    if !text.trim().is_empty() && line.text != text { line.text = text; changed = true; }
+                }
+                if !changed { return Ok(false); }
             }
             Edit::Delete { item } => {
                 if !item.exists(p) { return Err("That item is gone.".into()); }

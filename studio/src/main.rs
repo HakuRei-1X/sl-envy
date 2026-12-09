@@ -141,6 +141,33 @@ fn keep_draft(app: State<'_, App>, index: usize) -> Result<Update, String> {
     })
 }
 
+/// The song's artist and title from its tags or file name.
+#[tauri::command]
+fn lyric_guess(app: State<'_, App>) -> Result<serde_json::Value, String> {
+    let (query, seconds) = with_session(&app, |s| Ok((sl_envy_engine::lyric_check::guess(&s.project), s.project.song_duration)))?;
+    Ok(serde_json::json!({ "query": query, "seconds": seconds }))
+}
+
+/// Searches the online lyrics database and marks the likeliest match.
+#[tauri::command]
+async fn lyric_search(query: String, title: String, seconds: Option<f64>) -> Result<serde_json::Value, String> {
+    use sl_envy_engine::lyric_check as lc;
+    let found = tauri::async_runtime::spawn_blocking(move || lc::search(&query)).await.map_err(|e| e.to_string())??;
+    let best = lc::best(&found, &lc::Query { artist: String::new(), title }, seconds);
+    Ok(serde_json::json!({ "found": found, "best": best }))
+}
+
+/// Lines a published lyric up with the project's lyric lines.
+#[tauri::command]
+fn lyric_check(app: State<'_, App>, plain: Option<String>, synced: Option<String>) -> Result<serde_json::Value, String> {
+    use sl_envy_engine::lyric_check as lc;
+    let candidate = lc::Candidate { id: 0, title: String::new(), artist: String::new(), album: None, duration: None, plain, synced, instrumental: false };
+    let published = lc::lines(&candidate);
+    let transcript = with_session(&app, |s| Ok(s.project.lyrics.iter().map(|l| l.text.clone()).collect::<Vec<_>>()))?;
+    let check = lc::check(&transcript, &published);
+    Ok(serde_json::json!({ "check": check, "published": published }))
+}
+
 /// Applies an edit and returns the new project, or None when nothing changed.
 #[tauri::command]
 fn edit(app: State<'_, App>, edit: Edit) -> Result<Option<Update>, String> {
@@ -210,7 +237,7 @@ fn main() {
                 None => http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
-        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, save, play, pause])
+        .invoke_handler(tauri::generate_handler![open_project, startup_project, request_frame, drag, edit, inspect, waveform, celine, preview_draft, keep_draft, lyric_guess, lyric_search, lyric_check, save, play, pause])
         .run(tauri::generate_context!())
         .expect("Sl-Envy Studio could not start");
 }
